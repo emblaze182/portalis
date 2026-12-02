@@ -1,0 +1,14 @@
+[package]
+name = "rsstub"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Stands in for a call server at the daphnis relay: reaches the doorbell and hears it"
+
+# The daphnis crates come from a git archive of a pinned daphnis commit, unpacked
+# next to this crate by build.sh. Not part of the public release.
+[dependencies]
+moqt = { path = "../com/crates/moqt" }
+moqt-quic = { path = "../com/crates/moqt-quic" }
+quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }

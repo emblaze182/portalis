@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Doorbell manual</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6b66;
+    --line: #dcdcd6; --ok: #1f7a3a; --wait: #9a6a00; --bad: #b3261e; --accent: #2b5fb3;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --panel: #20201e; --text: #ececea; --muted: #9a9a94;
+      --line: #3a3a36; --ok: #5cc57a; --wait: #e0b040; --bad: #ef7a70; --accent: #7aa7f0;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 820px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 19px; margin: 32px 0 8px; padding-top: 8px; border-top: 2px solid var(--line); }
+  h3 { font-size: 16px; margin: 22px 0 6px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+            padding: 8px 20px 16px; margin-bottom: 16px; }
+  a { color: var(--accent); }
+  .muted { color: var(--muted); font-size: 13px; }
+  code, pre { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  code { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px;
+        overflow-x: auto; white-space: pre; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 13px; color: var(--muted); font-weight: 500; }
+  .toc { columns: 2; column-gap: 32px; font-size: 14px; }
+  .toc ol { margin: 4px 0; padding-left: 20px; }
+  .note { border-left: 3px solid var(--wait); padding: 4px 12px; margin: 10px 0; }
+  .warn { border-left: 3px solid var(--bad); padding: 4px 12px; margin: 10px 0; }
+  @media (max-width: 640px) { .toc { columns: 1; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Doorbell manual</h1>
+  <p class="muted">Video doorbell on the daphnis relay network. Proof of concept; this manual follows firmware 2.2 and desk page 2026-11-26.
+     <a href="/">Back to the desk</a></p>
+
+  <section>
+    <div class="toc">
+      <strong>User manual</strong>
+      <ol>
+        <li><a href="#u-visitor">At the door: ringing</a></li>
+        <li><a href="#u-login">Logging in at the desk</a></li>
+        <li><a href="#u-list">The doorbell list</a></li>
+        <li><a href="#u-ring">Answering a ring</a></li>
+        <li><a href="#u-call">During a call</a></li>
+        <li><a href="#u-callback">Calling a doorbell</a></li>
+        <li><a href="#u-settings">Settings of a doorbell</a></li>
+        <li><a href="#u-faults">Messages and faults</a></li>
+      </ol>
+      <strong>Technical manual</strong>
+      <ol start="9">
+        <li><a href="#t-setups">Hardware setups</a></li>
+        <li><a href="#t-wiring">Wiring: button and LEDs</a></li>
+        <li><a href="#t-button">The ring button in detail</a></li>
+        <li><a href="#t-settings">Settings reference</a></li>
+        <li><a href="#t-console">Serial console</a></li>
+        <li><a href="#t-network">Network and time</a></li>
+        <li><a href="#t-identity">Identity and certificates</a></li>
+        <li><a href="#t-updates">Firmware updates</a></li>
+        <li><a href="#t-server">Server</a></li>
+        <li><a href="#t-trouble">Troubleshooting</a></li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <h2 id="user">User manual</h2>
+
+  <section>
+    <h3 id="u-visitor">1. At the door: ringing</h3>
+    <p>The visitor holds the bell for <b>3 seconds</b> (the time is a setting). That applies to the bell on the
+       screen and to a ring button alike; a short press does not ring, against presses by chance.
+       On the screen a ring around the bell fills while it is held, and the text says “Keep pressing...”.</p>
+    <table>
+      <tr><th>The visitor sees</th><th>Screen</th><th>LEDs</th><th>Meaning</th></tr>
+      <tr><td>“Calling...”</td><td>the bell pulses</td><td>yellow blinks</td><td>the ring is out, no desk has it yet; it is repeated every 10 s</td></tr>
+      <tr><td>“Call received, please wait”</td><td>yellow bell symbol</td><td>yellow on</td><td>a desk is ringing</td></tr>
+      <tr><td>“Speak now”</td><td>green symbol (two heads across a slash), a short beep</td><td>green on</td><td>an operator answered; voice both ways</td></tr>
+      <tr><td>“Connecting...”</td><td>the symbols blink in turn</td><td>yellow and green blink in turn</td><td>no network or relay; a ring is kept and sent once it is back</td></tr>
+      <tr><td>“No connection to the operators”</td><td>the symbols blink in turn</td><td>yellow and green blink in turn</td><td>the relay on the site (gateway) has lost its line to the operators' side; desks on the same site can still answer</td></tr>
+    </table>
+    <p>While the bell (button or screen) is held, a bell rings (“rrriiing”) until the ring goes out;
+       letting go earlier stops it and nothing is sent. A “bing bong” sounds at every ring. During a call the
+       operator's picture can appear on the screen.
+       A ring that no desk answers ends after 5 minutes.</p>
+  </section>
+
+  <section>
+    <h3 id="u-login">2. Logging in at the desk</h3>
+    <p>Open the desk page, enter your user name and password and click <b>Log in</b>. Allow the browser to use
+       microphone and camera when it asks. Use a browser with WebTransport (Chrome, Edge).</p>
+    <p><b>Monitor</b> (tick before logging in): the desk watches and listens to every call and takes no part;
+       it never rings and cannot answer.</p>
+    <p class="note">When the server, the web relay or the network is away, the desk keeps trying to connect
+       (after 3 s, then up to every 30 s; the status line shows it) and needs nothing from you. It asks you to
+       log in again only when the web relay says the login has ended (after 12 hours, or when its saved logins
+       were reset).</p>
+    <p class="note">A wrong password takes a second to be refused. After 10 wrong logins in a minute (from
+       anyone) the page says "too many wrong logins": wait for the next minute.</p>
+  </section>
+
+  <section>
+    <h3 id="u-list">3. The doorbell list</h3>
+    <p>A doorbell appears when it rings or when you check it. It shows its <b>name</b> (set in its settings)
+       in bold, with its device name below.</p>
+    <table>
+      <tr><th>State</th><th>Meaning</th></tr>
+      <tr><td>online</td><td>it is connected and can be reached</td></tr>
+      <tr><td>offline</td><td>it is not connected to the relay</td></tr>
+      <tr><td>RINGING</td><td>a visitor rings; every desk rings</td></tr>
+      <tr><td>ring taken by another desk</td><td>another desk answered first</td></tr>
+      <tr><td>busy at another desk</td><td>another desk is in a call with it</td></tr>
+      <tr><td>calling back...</td><td>you are calling it</td></tr>
+      <tr><td>IN CALL</td><td>you are talking</td></tr>
+      <tr><td>BUTTON FAULT: ...</td><td>its ring button is faulty, see <a href="#u-faults">8</a></td></tr>
+    </table>
+    <p><b>Check</b> asks the doorbell whether it is there. To reach a doorbell that is not in the list yet,
+       type its device name in the field above the list and click <b>Check</b> or <b>Call back</b>.</p>
+  </section>
+
+  <section>
+    <h3 id="u-ring">4. Answering a ring</h3>
+    <p>When a visitor rings, every desk plays a ring tone and shows <b>RINGING</b>, with the doorbell's video.
+       Click <b>Answer</b>. The first desk to answer gets the call; the others show
+       “ring taken by another desk”.</p>
+    <p>If the doorbell dies or loses its connection while it rings, the desk stops ringing by itself: its
+       ring repeats (every 10 s) stop, and after 15 s without one the list shows “ring stopped: doorbell silent”.
+       If the relay reports the doorbell gone during a ring or a call, the desk ends it within 5 s and shows
+       “doorbell gone”. When you answer, the doorbell confirms at once; without that the desk sends its answer
+       once more after 2 s, and after 4 s gives the call up and shows “no response from the doorbell”.
+       In a call, 11 s without voice from the doorbell end the call: “doorbell gone: no voice”.
+       The doorbell has no such timeout: it watches the desk's attention signal, and 31 s without one break
+       the call; a visitor's call then rings again at every desk.</p>
+  </section>
+
+  <section>
+    <h3 id="u-call">5. During a call</h3>
+    <ul>
+      <li>You hear and see the visitor; the visitor hears you and sees your camera picture.</li>
+      <li>Every 14 s the desk asks the doorbell for a short double beep, so the visitor knows the line is open.
+          If two of these go missing, for example because the desk lost its connection, the call ends.
+          A visitor's call then rings again.</li>
+      <li>Volume and microphone of the doorbell can be changed during the call: <b>Settings</b>, see <a href="#u-settings">7</a>.</li>
+      <li>Click <b>End</b> to end the call.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h3 id="u-callback">6. Calling a doorbell</h3>
+    <p>Click <b>Call back</b> on a doorbell. It answers by itself within a moment, and the call is open at once.
+       If it is busy, it answers that it is.</p>
+  </section>
+
+  <section>
+    <h3 id="u-settings">7. Settings of a doorbell</h3>
+    <p>Click <b>Settings</b> on a doorbell. Every change goes to the doorbell at once and is kept there,
+       also over restarts and firmware updates. The panel always shows what the doorbell holds.</p>
+    <p>The panel has two parts. <b>Status</b> is what the doorbell reports, as of opening the panel: its
+       setup, firmware and relay, and its connection record: how long it has been up and why it last started
+       (power on, restart, crash, watchdog, ...), since when it is online, and how often it dropped off since
+       that start, how long it was offline in all, and the last drop's time, how long it was offline then and why. Moves to another connection
+       (renewal, IPv6, a local relay) are not drops. The doorbell keeps its status in memory only: a restart
+       starts the record again. Below it the panel shows the <b>periodic test call</b>: the time to the next one,
+       and the last one's time, result and quality (1 to 5). <b>Test call now</b> starts one at once; the
+       result shows about 20 s later. <b>Settings</b> are what can be changed.</p>
+    <table>
+      <tr><th>Control</th><th>What it does</th><th>When</th></tr>
+      <tr><td>Name at the desk</td><td>the name shown in the list (press Enter)</td><td>at once</td></tr>
+      <tr><td>Speaker</td><td>loudness at the door, 0–100%</td><td>at once, also in a call</td></tr>
+      <tr><td>Microphone sensitivity</td><td>how sensitive the microphone is before any processing; a setting for the place of installation rather than a volume knob</td><td>at once, also in a call</td></tr>
+      <tr><td>Mic auto gain, max</td><td>how much the automatic gain may raise a quiet voice (a visitor further away); more also lifts background noise</td><td>after a restart</td></tr>
+      <tr><td>Screen brightness</td><td>brightness relative to what the room light gives, 25–200%, the darkest level too (at 45% the dark gives less than half of what 100% gives); greyed out without a screen</td><td>within a few seconds</td></tr>
+      <tr><td>Ring button</td><td>auto (learn) / normally open / normally closed, see <a href="#t-button">11</a></td><td>after a restart</td></tr>
+      <tr><td>Hold to ring</td><td>how long the bell must be held, 0–10 s</td><td>at the next press</td></tr>
+      <tr><td>Test call every</td><td>how often the doorbell makes its test call, 1–72 h, 24 h by default</td><td>counted from the last passed test</td></tr>
+      <tr><td>Console password</td><td>the password for saving settings on the doorbell's serial console, 4–32 characters without spaces; <code>portalis</code> until set. Write only: it is never shown again (firmware 2.6.0 or later)</td><td>at once</td></tr>
+    </table>
+    <p><b>Restart doorbell</b> restarts it for settings that apply after a restart; it is away for about 10 s.
+       It is refused during a call.</p>
+    <p><b>Status as JSON</b> shows the status as the doorbell sent it. <b>All settings as JSON</b> shows every setting as the doorbell holds it, and takes any change as
+       JSON, as the serial console does, for example <code>{"agc_gain_db":15}</code>.</p>
+    <p class="note">Outside a call the desk takes the doorbell's line only for a moment for a change and gives
+       it back 2 s after the last one, so another desk can still answer a ring.</p>
+  </section>
+
+  <section>
+    <h3 id="u-faults">8. Messages and faults</h3>
+    <table>
+      <tr><th>Message</th><th>Meaning</th><th>What to do</th></tr>
+      <tr><td>BUTTON FAULT: stuck</td><td>the ring button has been pressed for over 60 s; the button is paused, the screen's bell works</td><td>check the button; it works again 30 s after it is released</td></tr>
+      <tr><td>BUTTON FAULT: flicker</td><td>the button's line changes very fast, as from a loose contact or moisture; the button is paused</td><td>check wiring and connector; it works again after 30 s of a steady line</td></tr>
+      <tr><td>button pressed 10 times in N s</td><td>someone presses again and again; not a fault, the button stays on</td><td>a look at the camera</td></tr>
+      <tr><td>button learned: normally open / closed</td><td>after “auto”, the doorbell learned its button type at start</td><td>nothing</td></tr>
+      <tr><td>offline</td><td>the doorbell is not connected</td><td>check its power and network</td></tr>
+      <tr><td>TEST FAILED: …</td><td>the doorbell's test calls failed three times in a row (reason given); at the door both symbols and LEDs flash in turn, 1 s, while no call runs. Rings still work</td><td>check the network and the test call service; <b>Test call now</b> once fixed: it clears with the next passed test</td></tr>
+      <tr><td>BOOT LOOP since …, n starts, last by …</td><td>the test call service has had at least 3 test calls within an hour, each less than 3 minutes after the doorbell started: it keeps restarting. The last reason (crash, watchdog, brownout, power on …) points at the cause</td><td>check the power supply and the serial log; it clears after an hour without a restart</td></tr>
+      <tr><td>TEST MISSING since …</td><td>the test call service has had no passed test from this doorbell for its interval plus 1 h (told again every hour); the doorbell may be dead or cut off</td><td>check the doorbell; it clears with the next passed test</td></tr>
+    </table>
+  </section>
+
+  <!-- ===================================================================== -->
+  <h2 id="technical">Technical manual</h2>
+
+  <section>
+    <h3 id="t-setups">9. Hardware setups</h3>
+    <p>One firmware per board. Both boards use the ESP32-P4 with 32 MB PSRAM, Ethernet and the ES8311
+       audio codec with microphone and speaker (8 Ω, 2 W). The 4.3" DSI touch display and the OV5647 camera
+       (22-pin MIPI-CSI) are found at start: the doorbell runs with speaker and microphone only, with the camera
+       added, or with camera and display. A part plugged in later is found at the next start.</p>
+    <table>
+      <tr><th>Setup</th><th>Board</th><th>Build</th></tr>
+      <tr><td>p4-nano</td><td>Waveshare ESP32-P4-NANO, 16 MB flash</td><td><code>idf.py build</code></td></tr>
+      <tr><td>p4-eth</td><td>Waveshare ESP32-P4-ETH, 32 MB flash</td><td><code>idf.py -B build-p4-eth -D BOARD=p4-eth -D SDKCONFIG=sdkconfig.p4-eth build</code></td></tr>
+    </table>
+    <p>ESP-IDF v6.1.1. Each board's options are in <code>boards/&lt;setup&gt;/sdkconfig.defaults</code>. What was
+       found shows in the log at start (<code>hw: found: display yes, camera yes, ...</code>), in the status and
+       in the firmware hello. Without a display, status lines go to the log every 60 s. Without a camera the
+       doorbell is voice only. The setups p4-eth-display and p4-eth-audio are gone: an ETH board that ran
+       them takes the p4-eth image once under its old name (copy the image to <code>fw/p4-eth-display/</code>
+       or <code>fw/p4-eth-audio/</code> and name it in the rollout), then asks under p4-eth.</p>
+  </section>
+
+  <section>
+    <h3 id="t-wiring">10. Wiring: button and LEDs</h3>
+    <p>The same header pins on the NANO and the ETH; on both boards they sit together next to a GND pin.</p>
+    <table>
+      <tr><th>Pin</th><th>Use</th><th>Connection</th></tr>
+      <tr><td>GPIO47</td><td>ring button</td><td>button between GPIO47 and GND (internal pull-up); normally open or normally closed</td></tr>
+      <tr><td>GPIO46</td><td>yellow LED “call sent”</td><td>GPIO46 → about 330 Ω → LED (+), LED (−) → GND</td></tr>
+      <tr><td>GPIO48</td><td>green LED “speak”</td><td>GPIO48 → about 330 Ω → LED (+), LED (−) → GND</td></tr>
+    </table>
+    <p class="warn">Do not use the BOOT button (GPIO35) as ring button: on the ESP32-P4 it is also an Ethernet
+       transmit line (TXD1), reads low while Ethernet runs, and pressing it disturbs Ethernet. Held during
+       power-up, it starts the download mode instead of the doorbell.</p>
+  </section>
+
+  <section>
+    <h3 id="t-button">11. The ring button in detail</h3>
+    <ul>
+      <li><b>Mode</b> (<code>button_mode</code>): <code>open</code> — at rest the pin is high, a press pulls it low;
+          <code>closed</code> — at rest low, a press opens it; <code>auto</code> (default when not set) — at the next
+          start the doorbell watches the pin for the hold time + 2 s (5 s), takes the steady level as rest and stores
+          <code>open</code> or <code>closed</code>. To learn again, set <code>auto</code> and restart.</li>
+      <li><b>Press</b>: a departure from rest that holds 50 ms; it rings after the hold time, as the screen's bell.</li>
+      <li><b>Stuck</b>: pressed longer than <code>button_stuck_s</code> (60 s). On a normally closed button this also
+          catches a broken wire.</li>
+      <li><b>Flicker</b>: more than <code>button_flicker</code> (6) glitches within 2 s; a glitch is a short
+          excursion that returns to the same level within 50 ms. The bounce of a real press ends in a new level and
+          is not counted, nor is fast pressing by a person.</li>
+      <li>On a fault the button is paused and the desks are told; it works again once the pin is steady at rest
+          for 30 s (<code>button ok</code>).</li>
+      <li><b>Fast pressing</b> (10 presses within 10 s) is only reported, at most once a minute.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h3 id="t-settings">12. Settings reference</h3>
+    <p>One JSON object, kept in flash (NVS), written 5 s after the last change. A missing field keeps its value,
+       an unknown one is ignored, a value out of range is clamped.</p>
+    <table>
+      <tr><th>Field</th><th>Range, default</th><th>Applies</th></tr>
+      <tr><td><code>alias</code></td><td>up to 47 characters, empty</td><td>at once</td></tr>
+      <tr><td><code>speaker</code></td><td>0–100, 100</td><td>at once</td></tr>
+      <tr><td><code>mic</code></td><td>0–42 dB, 33 (codec gain)</td><td>at once</td></tr>
+      <tr><td><code>agc_gain_db</code></td><td>0–30 dB, 12 (AGC maximum gain; target fixed at −3 dBFS)</td><td>after a restart</td></tr>
+      <tr><td><code>brightness</code></td><td>25–200 %, 100</td><td>next light reading</td></tr>
+      <tr><td><code>ring_hold_ms</code></td><td>0–10000, 3000</td><td>next press</td></tr>
+      <tr><td><code>button_mode</code></td><td>auto / open / closed, auto</td><td>after a restart</td></tr>
+      <tr><td><code>button_stuck_s</code></td><td>10–600, 60</td><td>at once</td></tr>
+      <tr><td><code>button_flicker</code></td><td>3–50, 6</td><td>at once</td></tr>
+      <tr><td><code>test_interval_h</code></td><td>1–72, 24 (periodic test call)</td><td>counted from the last passed test</td></tr>
+      <tr><td><code>console_password</code></td><td>write only, 4–32 printable characters without spaces; kept apart as a salted SHA-256 (NVS key <code>console_pw</code>), never in the JSON or the log; default <code>CONFIG_APP_CONSOLE_PASSWORD</code> (portalis), back after erasing the flash</td><td>at once</td></tr>
+    </table>
+    <p>Apart from the settings, the doorbell reports its <b>status</b>, never saved; the connection
+       record in it is kept in RAM since the start. Firmware before 2.4.0 sent <code>button_state</code>,
+       <code>relay</code>, <code>setup</code>, <code>display</code> and <code>firmware</code> with its settings;
+       the desk still reads them there.</p>
+    <table>
+      <tr><th>Field</th><th>Meaning</th></tr>
+      <tr><td><code>firmware</code>, <code>setup</code></td><td>firmware version, board</td></tr>
+      <tr><td><code>display</code>, <code>camera</code></td><td>found at start</td></tr>
+      <tr><td><code>media</code></td><td>what it sends and takes in a call, a copy for the desk's list; the call itself carries its own</td></tr>
+      <tr><td><code>relay</code></td><td>where it hangs: core, local, local, cut off</td></tr>
+      <tr><td><code>button_state</code></td><td>learning, ok, fault: stuck, fault: flicker; none without a button</td></tr>
+      <tr><td><code>up_s</code></td><td>seconds since the start</td></tr>
+      <tr><td><code>reset</code></td><td>why it started: power on, reset pin, restart, crash, watchdog, brownout, usb, jtag, other (from the chip)</td></tr>
+      <tr><td><code>online_since</code></td><td>UTC time it came online; a move keeps it online; <code>null</code> if not known</td></tr>
+      <tr><td><code>drops</code></td><td>sessions lost since the start; moves do not count</td></tr>
+      <tr><td><code>off_s</code></td><td>seconds offline since the start, in all, the time from start to the first session included</td></tr>
+      <tr><td><code>test_next_s</code> / <code>test</code></td><td>seconds to the next test call, or <code>"test":"running"</code> during one</td></tr>
+      <tr><td><code>test_failing</code></td><td>three test calls failed in a row, none passed since</td></tr>
+      <tr><td><code>test_last</code></td><td>after a test call: <code>at</code> (UTC), <code>ok</code>, <code>quality</code> (1–5), <code>why</code> if it failed</td></tr>
+      <tr><td><code>last_drop</code></td><td>only after a drop: <code>at</code> (UTC), <code>off_s</code> (seconds offline), <code>why</code> (close reason of the relay or the doorbell, GOAWAY before the move, network link down)</td></tr>
+    </table>
+    <p>Over the network the desk sends <code>get settings</code>, <code>get status</code>, <code>set {...}</code>
+       and <code>restart</code> on the doorbell's incoming signal track; the doorbell answers
+       <code>settings {...}</code> and <code>status {...}</code> on its outgoing track, both also whenever a desk
+       reaches it; the status also after each note (a button fault, for example) and when the relay is cut off
+       or reaches the core again.</p>
+  </section>
+
+  <section>
+    <h3 id="t-console">13. Serial console</h3>
+    <p>On the ESP32-P4-ETH: the USB-C port (USB Serial/JTAG). On the NANO: its USB serial port (UART0).
+       Open it without restarting the board, for example:</p>
+<pre>. &lt;esp-idf&gt;/export.sh
+python -m serial.tools.miniterm --eol LF --echo /dev/cu.usbmodemXXXX 115200</pre>
+    <table>
+      <tr><th>Command</th><th>Effect</th></tr>
+      <tr><td><code>status</code></td><td>prints the status as JSON</td></tr>
+      <tr><td><code>perf [seconds]</code></td><td>measures for 5 s (1–60): CPU per task and per core (100% = one core), free memory now and at its lowest</td></tr>
+      <tr><td><code>settings</code></td><td>prints all settings as JSON</td></tr>
+      <tr><td><code>settings set &lt;password&gt; {"speaker":85}</code></td><td>changes the fields given and saves them, prints the result. Needs the console password (portalis until a desk sets another); after 3 wrong ones it waits 30 s. Everything else needs none</td></tr>
+      <tr><td><code>restart</code></td><td>restarts the doorbell (not during a call)</td></tr>
+      <tr><td><code>test</code></td><td>a test call as soon as the doorbell is idle</td></tr>
+      <tr><td><code>ring</code></td><td>test: rings as a bell press</td></tr>
+      <tr><td><code>move</code></td><td>test: moves the session to a new one at the same relay, as after a GOAWAY, also during a call</td></tr>
+    </table>
+    <p class="muted">Commands end with a line feed (miniterm <code>--eol LF</code>). Wait a second after opening the
+       port before typing. Quit miniterm with Ctrl+].</p>
+  </section>
+
+  <section>
+    <h3 id="t-network">14. Network and time</h3>
+    <ul>
+      <li>Ethernet with DHCP (IPv4) and SLAAC (IPv6). The relay is reached over IPv6 first when the doorbell has a
+          usable IPv6 address, else over IPv4; an IPv4 session moves to IPv6 when it becomes usable and no call runs.</li>
+      <li>Networks with IPv6 only are supported: time, enrollment and the relay all work over IPv6; DNS servers
+          come from the router's advertisements.</li>
+      <li>The clock is set by SNTP before anything connects: the local time server by IPv4 and by IPv6, then
+          <code>2.pool.ntp.org</code>. Certificates and the relay need the right time.</li>
+      <li>QUIC packets are at most 1232 bytes, so the doorbell works through tunnels and PPPoE.</li>
+      <li><b>Local relay</b> (a relay on the site's gateway, below the core relay): the doorbell finds it by itself.
+          It asks by multicast on its network (239.255.73.83 and <code>ff02::8073:7273</code>, udp 17373) when its
+          addresses change and every 5 minutes; a local relay answers with its port and name. The doorbell checks its
+          certificate (<code>&lt;name&gt;.relay.relay-net</code>, same issuer) and moves there while no call runs. A
+          local relay it cannot reach is skipped for 10 minutes. Without an answer it stays on the configured relay.</li>
+      <li><b>Moves without a break</b>: whenever the doorbell moves (the relay asks it to with GOAWAY, it finds a
+          local relay, or IPv6 becomes usable) it opens the new session first and closes the old one only once
+          everything runs on the new one (1 to 5 s). After a GOAWAY this also happens during a call: the call goes
+          on, nothing is lost or heard twice. A relay renewing its certificate asks its doorbells this way.</li>
+      <li><b>Cut off</b>: a local relay that loses its path to the core and finds no other route within 5 s tells its
+          doorbells (REACH); they show “No connection to the operators” and keep their session. “Connected again”
+          follows 10 s after the path is back. The settings JSON shows where a doorbell hangs (<code>relay</code>:
+          core, local, local, cut off).</li>
+    </ul>
+  </section>
+
+  <section>
+    <h3 id="t-identity">15. Identity and certificates</h3>
+    <ul>
+      <li>Each doorbell is named after its Ethernet MAC address, e.g. <code>xx/test/doorbell-0123456789cd</code>.</li>
+      <li>Once, at the factory step, <code>tools/factory/birth.sh &lt;port&gt;</code> writes a <b>birth certificate</b>
+          (factory CA, 20 years) into the board's <code>birth</code> partition. A serial that has a birth
+          certificate already is refused (two boards with the same MAC would push each other off the relay);
+          <code>--force</code> writes it again for the same board.</li>
+      <li>The birth certificate also records the chip's unique ID from eFuse (<code>OPTIONAL_UNIQUE_ID</code>, 128 bit) as
+          the subject's <code>serialNumber</code>, when the chip has one; it is kept for later checks.</li>
+      <li>With it the doorbell enrolls once at the issuer's door over QUIC (udp 17002) and gets a <b>working
+          certificate</b> for 30 days, with a key made on the doorbell that never leaves it. The door takes birth
+          certificates only.</li>
+      <li>From day 20 it <b>renews over the relay</b>, while no call runs: it sends a certificate request on its track
+          <code>cert-request</code> and gets the answer on <code>cert</code> from daphnis's issuer service, a new key each
+          time; the new certificate is used from the next connection on. From 2.7.20 the request carries the current
+          certificate and the time and is signed with the current key, so whoever carries it cannot make one;
+          the doorbell's clock must be within 10 minutes (refusal <code>time</code>). No answer: it tries again 2 minutes later; a
+          refusal: 10 minutes later with a new key. Only if the working certificate runs out does it go back to the
+          door with its birth certificate.</li>
+      <li>Server names end in the network's name: <code>&lt;name&gt;.&lt;role&gt;.relay-net</code>, e.g.
+          <code>test.core-relay.relay-net</code> (setting <code>APP_NETWORK</code>, the same for every part of one network).</li>
+      <li>No eFuse is used at this stage; keys are kept in flash.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h3 id="t-updates">16. Firmware updates</h3>
+    <ul>
+      <li>Updates come over the relay. The doorbell says <code>hello</code> with its version and setup at every
+          new connection (not when it hops to a new session make before break, for example from IPv4 to IPv6)
+          and every 3 days; the firmware service offers a newer image on the doorbell's
+          <code>system</code> track; the doorbell fetches it in 16 KB pieces (about 3 s for 3 MB), checks its
+          SHA-256 and signature in memory (a wrongly signed image is refused before anything is written),
+          erases the other slot with the screen dark (about 5 s), writes the image
+          there and restarts as soon as no call runs.</li>
+      <li>The screen shows a progress bar for download and install; a call pauses the download. Before a
+          restart the screen goes dark, and at a start it stays dark until its first picture is drawn.</li>
+      <li>A new firmware must reach the relay within 5 minutes, or the doorbell returns to the previous one.</li>
+      <li>Images are signed with the release key; an image signed otherwise is refused.</li>
+    </ul>
+    <p><b>Releasing a version</b>:</p>
+<pre>0. tests on the computer, no board: tools/test/host/run.sh, and
+   tools/test/fuzz/run.sh 0 (seeds and earlier findings; tools/test/README.md)
+1. set version.txt, e.g. 2.0.0
+2. build the setup:  idf.py -B build-&lt;setup&gt; -D BOARD=&lt;setup&gt; build
+3. copy build-&lt;setup&gt;/portalis.bin to  fw/&lt;setup&gt;/&lt;version&gt;.bin
+4. choose who gets it:
+     fw/rollout.txt   &lt;setup&gt; &lt;version&gt; canary   (doorbells in fw/canary.txt)
+                      &lt;setup&gt; &lt;version&gt; all
+     fw/push.txt      &lt;serial or name&gt; &lt;version&gt;  (one doorbell, before the rollout)</pre>
+    <p class="warn">Never reuse a version number: relays keep a fetched image as unchanging.
+       Keep the release signing key safe: without it no doorbell takes an update.</p>
+    <p>The service sends an offer only after a doorbell's hello or when these files change, never the same offer
+       twice.</p>
+  </section>
+
+  <section>
+    <h3 id="t-server">17. Server</h3>
+    <p>Docker containers: the daphnis relay, daphnis's issuer service (enrollment door and renewal over the relay), the
+       firmware service, the test call service, the time server and the web relay with this desk page. Every daphnis program runs with
+       <code>--network relay-net</code>.</p>
+    <table>
+      <tr><th>Port</th><th>Service</th></tr>
+      <tr><td>udp 17443</td><td>daphnis relay (doorbells, firmware service)</td></tr>
+      <tr><td>tcp 443, udp 443</td><td>desk page and its WebTransport connection (also tcp 8443)</td></tr>
+      <tr><td>udp 17002</td><td>enrollment door (QUIC, birth certificates only)</td></tr>
+      <tr><td>udp 123</td><td>time (SNTP), IPv4 and IPv6</td></tr>
+    </table>
+    <p>Relay rules: desks may reach and hear the doorbells; the firmware service may announce
+       <code>fw/**</code> and reach the doorbells; doorbells may fetch <code>fw/**</code>. The relay keeps fetched
+       images in its cache.</p>
+    <h4 id="t-testcall">Periodic test call</h4>
+    <p>Every <code>test_interval_h</code> (and 1 minute after the doorbell first registers, and on request) the
+       doorbell calls the <b>test call service</b> (<code>tools/testcall</code>, <code>xx/service/testcall</code>)
+       over the same path as a real call, audio only:</p>
+<pre>doorbell -> service   test &lt;call&gt; &lt;interval_h&gt; &lt;up_s&gt; &lt;reset&gt;   every 5 s, 20 s at most
+service  -> doorbell  answer &lt;call&gt;                 it holds the doorbell's incoming track
+both ways             10 s of audio (audio-out.&lt;n&gt;, audio-in); the doorbell plays nothing
+doorbell -> service   test report &lt;call&gt; {"rx":..,"lost":..,"jitter_ms":..,"rtt_ms":..}
+service  -> doorbell  test result &lt;call&gt; ok &lt;quality&gt; | failed &lt;quality&gt; &lt;why&gt;</pre>
+    <p>Quality 1–5 is the ITU-T G.107 E-model from the worse direction's loss and jitter and the round trip
+       through the relay (Opus taken as transparent; a listening score may replace it later). A test fails without
+       audio either way, above 20 % loss or below quality 2.5. A ring or a call cancels a test (<code>end
+       &lt;call&gt;</code>); it runs again 5 minutes later. Failed tests are tried again after 5, 10 and
+       15 minutes; after three in a row the doorbell is failing (symbols and LEDs flash in turn, 1 s; desks get
+       <code>test failed &lt;why&gt;</code>) until a test passes (<code>test ok</code>), retrying every 15 minutes.
+       The service keeps every doorbell's tests in <code>tests.json</code> (server: <code>testcall/</code>) and
+       sends <code>test missing &lt;since&gt; &lt;interval_h&gt;</code> on <code>&lt;doorbell&gt;/testcall</code>
+       when a passed test is overdue by the interval + 1 h, hourly, and <code>test ok</code> after the next
+       pass. While a test runs, the doorbell's line is held by the service: a desk's callback waits up to 15 s.</p>
+    <p>Boot loops: the test state is kept in RAM only, so every start brings a test 1 minute after the doorbell
+       registers. The service counts a test with <code>up_s</code> under 180 as a boot test; three within an hour
+       send <code>test bootloop &lt;count&gt; &lt;since&gt; &lt;reset&gt;</code> on <code>&lt;doorbell&gt;/testcall</code>
+       (again with each further boot test), and <code>test bootloop over</code> after an hour without one. Every test
+       is still answered. A doorbell restarting faster than it reaches a test shows TEST MISSING instead. Firmware
+       before 2.5.1 sends no up time and is never counted.</p>
+    <p>Install or upgrade: <code>tools/server/pack.sh</code> builds <code>com-server.tar.gz</code>; on the server
+       unpack it next to the old folder and run <code>sudo ./install.sh</code> (keeps <code>.env</code>,
+       <code>state/</code>, <code>fw/</code>).</p>
+    <p>From the development computer, with ssh access to the server (its <code>user@address</code> in the
+       git-ignored <code>local/server/host</code>), both in one step each; each shows what it will do and asks first:</p>
+    <pre>tools/server/deploy.sh                              pack, copy, install, check (refuses while a call runs)
+tools/server/fw-build.sh p4-eth                     build version.txt for the server (its addresses)
+tools/server/fw-send.sh p4-eth 2.7.8 &lt;serial&gt;        one doorbell (push.txt)
+tools/server/fw-send.sh p4-eth 2.7.8 canary          the canaries (rollout.txt)
+tools/server/fw-send.sh p4-eth 2.7.8 all             every doorbell of that setup
+tools/server/fw-send.sh p4-eth 2.7.8 &lt;serial&gt; --as p4-eth-display
+                                                    a board that still reports an older setup name</pre>
+    <p>An image carries the addresses of the relay it connects to. <code>fw-build.sh</code> builds with the
+       server's (<code>-D SITE=server</code>, from the git-ignored <code>local/server/sdkconfig.defaults</code>) into
+       <code>local/server/fw/&lt;setup&gt;/&lt;version&gt;.bin</code>, apart from the images for the local network in
+       <code>local/fw/</code>. <code>fw-send.sh</code> takes it from there, refuses an image built for another
+       network and a version number that is on the server with other content, and shows the firmware
+       service's log until a doorbell reports the new version. A doorbell that gets an image it cannot
+       register with is back on its old firmware after 5 minutes.</p>
+    <p class="warn">Doorbells before 2.2.0 do not reach a relay-net server: give them 2.3.1 or later from the
+       old server first (<code>fw/push.txt</code>), wait until they show the new version, then upgrade the
+       server. They reconnect by themselves.</p>
+  </section>
+
+  <section>
+    <h3 id="t-trouble">18. Troubleshooting</h3>
+    <table>
+      <tr><th>Symptom</th><th>Look at</th></tr>
+      <tr><td>doorbell offline</td><td>power, Ethernet link LED; serial log: <code>LINK</code>, <code>IPv4</code>/<code>IPv6</code>, <code>TIME</code>, <code>MOQT</code> lines</td></tr>
+      <tr><td>“TIME waiting for SNTP”</td><td>the time server is unreachable; on IPv6-only networks the router must announce DNS servers</td></tr>
+      <tr><td>enrollment fails</td><td>udp 17002 reachable? birth certificate written? (<code>identity:</code> lines)</td></tr>
+      <tr><td>renewal fails</td><td><code>identity: renewal</code> lines on the doorbell; the issuer's log (<code>renewed ... through</code>, or why it refused)</td></tr>
+      <tr><td>a cable flash seems to have no effect</td><td>after updates the doorbell may start from the other slot: flash with <code>idf.py flash</code> (all parts), not <code>app-flash</code>, or deliver the build as an update</td></tr>
+      <tr><td>ring button does not ring</td><td>settings: <code>button_state</code> and <code>button_mode</code>; held long enough (<code>ring_hold_ms</code>)?</td></tr>
+      <tr><td>voice too quiet</td><td>Speaker; Microphone sensitivity; then Mic auto gain (restart)</td></tr>
+    </table>
+  </section>
+</main>
+</body>
+</html>

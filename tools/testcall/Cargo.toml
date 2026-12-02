@@ -1,0 +1,15 @@
+[package]
+name = "testcall"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Test call service behind the daphnis relay: answers the doorbells' periodic test calls, scores the audio, reports missing tests"
+
+[dependencies]
+moqt = { path = "../com/crates/moqt" }
+moqt-quic = { path = "../com/crates/moqt-quic" }
+quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rcgen = { version = "=0.13.2", default-features = false, features = ["ring", "pem", "x509-parser"] }
+serde_json = "1"
+time = { version = "0.3", features = ["formatting"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }

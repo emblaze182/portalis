@@ -1,0 +1,5 @@
+# Setup p4-nano: Waveshare ESP32-P4-NANO, 16 MB flash,
+# 4.3-DSI-TOUCH-A display with touch, OV5647 camera, ES8311 codec. Header:
+# ring button GPIO47, LEDs yellow GPIO46 and green GPIO48.
+CONFIG_APP_BOARD_P4_NANO=y
+CONFIG_APP_BOARD_NAME="p4-nano"

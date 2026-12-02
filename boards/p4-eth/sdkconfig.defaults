@@ -1,0 +1,8 @@
+# Setup p4-eth: Waveshare ESP32-P4-ETH, 32 MB flash.
+# Display and camera are found at start: with neither, speaker and
+# microphone only. Codec, I2C, I2S and Ethernet pins as the P4-NANO
+# (Waveshare's BSP has no board option).
+# Header: ring button GPIO47, LEDs yellow GPIO46 and green GPIO48.
+CONFIG_APP_BOARD_P4_ETH=y
+CONFIG_APP_BOARD_NAME="p4-eth"
+CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y

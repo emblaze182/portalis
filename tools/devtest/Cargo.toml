@@ -1,0 +1,15 @@
+[package]
+name = "devtest"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Test services for the doorbell firmware: test issuer, enrollment over QUIC, birth certificates, and a rustls QUIC-TLS peer"
+
+# Versions pinned to what the daphnis relay uses, so the doorbell is tested
+# against the same TLS stack it will meet in Stage 3.
+[dependencies]
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "logging"] }
+rcgen = { version = "=0.13.2", default-features = false, features = ["ring", "pem", "x509-parser"] }
+time = "0.3"
+quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring", "log"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }

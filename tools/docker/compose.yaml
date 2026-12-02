@@ -1,0 +1,156 @@
+# Server parts for testing the doorbell, run in local Docker.
+#   docker compose -f tools/docker/compose.yaml up -d
+# Stage 1: a UDP echo server the doorbell pings over IPv4 and IPv6.
+# Later stages add the daphnis relay and the test web relay here.
+name: portalis
+
+services:
+  udp-echo:
+    image: python:3.12-alpine
+    command: ["python", "-u", "/tools/udp_echo_server.py"]
+    environment:
+      PORT: "17001"
+    volumes:
+      - ../udp_echo_server.py:/tools/udp_echo_server.py:ro
+    ports:
+      - "17001:17001/udp"
+    restart: unless-stopped
+
+  # Time for the doorbell (CONFIG_NET_SNTP_SERVER_LOCAL): answers at once,
+  # where the public pool sometimes loses requests.
+  ntp:
+    image: python:3.12-alpine
+    command: ["python", "-u", "/tools/ntp_server.py"]
+    volumes:
+      - ../ntp_server.py:/tools/ntp_server.py:ro
+    ports:
+      - "123:123/udp"
+    restart: unless-stopped
+
+  # Stage 2: the test issuer's server certificates (relays, call server
+  # stand-in, test peers, all `<name>.<role>.relay-net`) and the
+  # rustls QUIC-TLS peers (tcp 17003-17007). The issuer and factory.der
+  # (from tools/factory/birth.sh) are kept in the devtest-data volume.
+  devtest:
+    build: ../devtest
+    volumes:
+      - devtest-data:/data
+    ports:
+      - "17003-17007:17003-17007/tcp"
+      - "17444:17444/udp"
+    restart: unless-stopped
+
+  # Stage 3: the daphnis relay, unchanged, from a pinned daphnis commit
+  # (tools/comrelay/build.sh builds the image). It uses the relay
+  # certificate devtest writes, and checks devices against the test issuer.
+  comrelay:
+    image: portalis-comrelay:ffa4be8
+    command: ["--listen", "[::]:17443", "--network", "relay-net",
+              "--cert", "/data/relay.der", "--key", "/data/relay.key.der",
+              "--device-issuer", "/data/issuer.der",
+              "--name", "test", "--idle", "30", "--stats", "60",
+              "--rules", "/rules/rules.txt",
+              "--cache", "fw/**"]
+    volumes:
+      - devtest-data:/data:ro
+      - ./rules.txt:/rules/rules.txt:ro
+    ports:
+      - "17443:17443/udp"
+      - "17002:17002/udp"         # the issuer's enrollment door, in this network namespace
+    depends_on:
+      - devtest
+    restart: unless-stopped
+
+  # daphnis's issuer service (tools/issuer/build.sh builds the image):
+  # the enrollment door on udp 17002 takes birth
+  # certificates only (the factory CA's factory.der); renewal goes over MoQT
+  # through the relay, where it watches xx/test for `cert-request` tracks and
+  # answers on the doorbell's `cert`. It shares the relay's network namespace,
+  # as --relay takes an address, not a host name. It uses the test issuer in
+  # devtest-data (issuer.der, issuer.key.pem) and keeps blocked.txt and
+  # enrolled.log there.
+  issuer:
+    image: portalis-issuer:ffa4be8
+    command: ["serve", "--network", "relay-net", "--dir", "/data",
+              "--factory", "/data/factory.der",
+              "--host", "test.enroll.relay-net",
+              "--birth-name", "xx/test/doorbell-{serial}",
+              "--relay", "test=127.0.0.1:17443", "--watch", "xx/test"]
+    network_mode: "service:comrelay"
+    volumes:
+      - devtest-data:/data
+    depends_on:
+      - comrelay
+    restart: unless-stopped
+
+  # Firmware updates over the relay: the firmware service
+  # (tools/fwservice/build.sh builds the image). Images, rollout.txt and
+  # canary.txt in local/fw/ (not in the repository): see tools/fwservice.
+  fwservice:
+    image: portalis-fwservice:ffa4be8
+    environment:
+      RELAY: "comrelay:17443"
+    volumes:
+      - devtest-data:/data:ro
+      - ../../local/fw:/fw:ro
+    depends_on:
+      - comrelay
+    restart: unless-stopped
+
+  # Periodic test calls: the test call service
+  # (tools/testcall/build.sh builds the image). It answers the doorbells'
+  # test calls, scores the audio and tells the desks of a missing test; its
+  # record of each doorbell's tests is in the testcall-state volume.
+  testcall:
+    image: portalis-testcall:ffa4be8
+    environment:
+      RELAY: "comrelay:17443"
+    volumes:
+      - devtest-data:/data:ro
+      - testcall-state:/state
+    depends_on:
+      - comrelay
+    restart: unless-stopped
+
+  # Stage 4: stands in for a call server at the relay (tools/rsstub/build.sh
+  # builds the image): reaches the doorbell and hears its signals.
+  # Only with `--profile stage4`: it publishes the doorbell's incoming
+  # track, which the test desk takes from Stage 5 on.
+  rsstub:
+    image: portalis-rsstub:ffa4be8
+    profiles: ["stage4"]
+    environment:
+      RELAY: "comrelay:17443"
+      DEVICE: "xx/test/doorbell-0123456789ab"
+    volumes:
+      - devtest-data:/data:ro
+    depends_on:
+      - comrelay
+    restart: unless-stopped
+
+  # Stage 5: the test web relay and the test desk page
+  # (http://localhost:8080 here, https://<this computer>:8443 on the LAN). WebTransport on udp 17433 is forwarded to the
+  # daphnis relay; each desk user is the device xx/desk/<user>.
+  # WEB_USERS is user:password for the test login.
+  webrelay:
+    build: ../webrelay
+    environment:
+      RELAY: "comrelay:17443"
+      DOORBELL: "xx/test/doorbell-0123456789ab"
+      WEB_USERS: "desk:doorbell"
+    volumes:
+      - devtest-data:/data:ro
+      - webrelay-state:/state     # certificate and login tokens survive a restart
+      - ../webrelay/web:/web:ro
+    ports:
+      - "8080:8080/tcp"           # http://localhost:8080 on this computer
+      - "8443:8443/tcp"           # https://<this computer>:8443 from the LAN
+      - "17433:17433/udp"
+    depends_on:
+      - comrelay
+    restart: unless-stopped
+
+volumes:
+  devtest-data:
+  webrelay-state:
+  testcall-state:

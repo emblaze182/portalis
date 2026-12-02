@@ -1,0 +1,15 @@
+# Name,   Type, SubType, Offset,  Size, Flags
+# Note: if you change the phy_init or app partition offset, make sure to change the offset in Kconfig.projbuild
+nvs,      data, nvs,     0xb000,  0x6000,
+phy_init, data, phy,     0x11000,  0x1000,
+# Firmware updates over the relay: two slots, the one not running
+# takes the next image; otadata says which one boots.
+otadata,  data, ota,     0x12000, 0x2000,
+ota_0,    app,  ota_0,   0x20000, 6M,
+ota_1,    app,  ota_1,   ,        6M,
+# esp-sr models (nsnet, vadnet), packed and flashed by the esp-sr build;
+# at 0xc20000 as before the two slots.
+model,    data, spiffs,  0xc20000, 2M,
+# Birth key and certificate from the factory CA, written by
+# tools/factory/birth.sh; not touched by idf.py flash. At 0xe20000 as before.
+birth,    data, 0x40,    0xe20000, 4K,

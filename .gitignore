@@ -1,0 +1,20 @@
+# Build output
+build/
+build-*/
+/sdkconfig.p4-*
+# Addresses of the local network and the server (not for the repository)
+/sdkconfig.defaults.local
+managed_components/
+build_log.txt
+sdkconfig.old
+**/target/
+**/node_modules/
+*.tar.gz
+.DS_Store
+
+# Private material: the factory CA's key and birth certificates
+local/
+
+# Made by the build
+/sdkconfig
+/log/

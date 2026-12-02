@@ -1,0 +1,19 @@
+<!-- The green speak symbol (F3): two round heads in profile across a
+     slash, each with an eye, waves at the lower head's mouth. White on black: the brightness becomes the
+     alpha of the screen's A8 image (tools/speak/to_c.py). -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="68" height="68">
+  <defs>
+    <g id="head">
+      <path d="M25 30.5A9.5 9.5 0 1 1 29.8 19L31.6 22.8c.2.5-.1.9-.6.9H29.9l.1 2.3c0 2.5-2 4.2-5 4.5"/>
+      <circle cx="25.6" cy="19.3" r="1.5" fill="#fff" stroke="none"/>
+    </g>
+  </defs>
+  <rect width="64" height="64" fill="#000"/>
+  <g fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"
+     transform="translate(32 32) scale(1.12) translate(-32 -32)">
+    <path d="M52 12L12 52"/>
+    <use href="#head" stroke-width="2.08" transform="translate(19.5 20) scale(1.25) translate(-21 -21.5)"/>
+    <use href="#head" stroke-width="2.08" transform="translate(44.5 44) scale(-1.25 1.25) translate(-21 -21.5)"/>
+    <path d="M28.2 45.8a5 5 0 0 0 0 6.4M25.1 43.2a9 9 0 0 0 0 11.6"/>
+  </g>
+</svg>

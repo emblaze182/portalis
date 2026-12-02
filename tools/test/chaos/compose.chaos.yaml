@@ -1,0 +1,16 @@
+# Added to tools/docker/compose.yaml for the chaos tests (run.py): the relay's
+# udp 17443 goes to the chaos proxy instead, which passes it on with faults.
+#   docker compose -f compose.yaml -f ../test/chaos/compose.chaos.yaml up -d
+# Without this file (`docker compose up -d --remove-orphans`) it is as before.
+services:
+  comrelay:
+    ports: !reset []
+  chaos:
+    image: python:3.12-slim
+    command: ["python", "-u", "/chaos/proxy.py"]
+    volumes:
+      - ../test/chaos:/chaos:ro
+    ports:
+      - "17443:17443/udp"
+      - "127.0.0.1:17480:17480/tcp"
+    depends_on: [comrelay]

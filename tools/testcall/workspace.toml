@@ -1,0 +1,16 @@
+# Workspace root for the testcall build context (copied there as
+# Cargo.toml by build.sh), as tools/rsstub/workspace.toml.
+[workspace]
+resolver = "2"
+members = ["testcall", "com/crates/moqt", "com/crates/moqt-quic", "com/crates/device-auth"]
+
+[workspace.package]
+edition = "2021"
+# daphnis's crates take these two from their workspace.
+license = "MIT"
+repository = "https://github.com/emblaze182/daphnis"
+publish = false
+
+# As in daphnis: quinn-proto with its padding fix (daphnis vendor/README.md).
+[patch.crates-io]
+quinn-proto = { path = "com/vendor/quinn-proto" }

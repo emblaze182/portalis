@@ -1,0 +1,194 @@
+menu "Doorbell app"
+
+    choice APP_BOARD
+        prompt "Hardware setup"
+        default APP_BOARD_P4_NANO
+        help
+            Chosen by the setup's file boards/<setup>/sdkconfig.defaults
+            (idf.py -D BOARD=<setup>).
+
+        config APP_BOARD_P4_NANO
+            bool "p4-nano: ESP32-P4-NANO with the 4.3-DSI-TOUCH-A display"
+        config APP_BOARD_P4_ETH
+            bool "p4-eth: ESP32-P4-ETH, ring button"
+    endchoice
+
+    # The setup's name: in the firmware hello and the firmware track
+    # fw/<name>, so each setup gets only its own images. Set by the
+    # setup's file in boards/.
+    config APP_BOARD_NAME
+        string "Setup name"
+        default "p4-nano" if APP_BOARD_P4_NANO
+        default "p4-eth"
+
+    config APP_RING_BUTTON_GPIO
+        int "Ring button GPIO (-1 = none)"
+        default 47
+        range -1 54
+        help
+            A button between this GPIO and ground (internal pull-up). A
+            press rings, as the bell on the screen does. GPIO47 is on the
+            header of the ESP32-P4-NANO and the ESP32-P4-ETH alike. Not
+            GPIO35, the BOOT button: on the ESP32-P4 it is also the
+            Ethernet's TXD1 and reads low while Ethernet runs.
+
+    config APP_CONSOLE_PASSWORD
+        string "Serial console: password to save settings (default)"
+        default "portalis"
+        help
+            `settings set <password> {...}` on the serial console needs it.
+            A desk can set another one (settings field
+            `console_password`); the doorbell keeps only a salted hash of
+            it. Erasing the flash brings this default back.
+
+    config APP_RING_HOLD_MS
+        int "Ring button: hold this long to ring (ms)"
+        default 3000
+        range 0 10000
+        help
+            As the bell on the screen (3 s), against presses by chance.
+
+    config APP_LED_YELLOW_GPIO
+        int "Yellow LED GPIO, \"call sent\" (-1 = none)"
+        default 46
+        range -1 54
+        help
+            Driven high for on: an LED with a series resistor (about 330
+            ohm) to ground. Blinks while the ring waits for a desk, on once
+            a desk has it. Without a network, it blinks in turn with the
+            green one.
+
+    config APP_LED_GREEN_GPIO
+        int "Green LED GPIO, \"speak\" (-1 = none)"
+        default 48
+        range -1 54
+        help
+            As the yellow one: on while an operator talks.
+
+    config APP_NET_TEST_UDP_PORT
+        int "UDP echo test port"
+        default 17000
+        range 1 65535
+
+    config APP_NET_TEST_SERVER_V4
+        string "Test server IPv4 address (empty = off)"
+        default ""
+        help
+            The computer running the UDP echo server in local Docker
+            (tools/docker). Set it in sdkconfig.defaults.local.
+
+    config APP_NET_TEST_SERVER_V6
+        string "Test server IPv6 address (empty = off)"
+        default ""
+
+    config APP_NET_TEST_SERVER_PORT
+        int "Test server UDP port"
+        default 17001
+        range 1 65535
+
+    config APP_SERVER_V4
+        string "Relay and provisioning server, IPv4 address (empty = test server)"
+        default ""
+        help
+            The server running the daphnis relay and the provisioning service
+            (tools/docker locally, or the com-server package). Empty: the
+            test server above. Set it in sdkconfig.defaults.local.
+
+    config APP_SERVER_V6
+        string "Relay server, IPv6 address (empty = IPv4 only)"
+        default ""
+        help
+            With a global IPv6 address of its own, the doorbell reaches the
+            relay here first and falls back to IPv4. A unique local
+            address (fc00::/7) is used with the doorbell's own unique local
+            address, for an IPv6 test on the LAN.
+
+    config APP_RELAY_PORT
+        int "daphnis relay UDP port"
+        default 17443
+        range 1 65535
+        help
+            The relay's port on APP_SERVER_V4 / APP_SERVER_V6. UDP ports
+            above 8000; was 4443.
+
+    config APP_NETWORK
+        string "Network name"
+        default "relay-net"
+        help
+            The last label of every server's name,
+            `<name>.<role>.<network>` (relays, the issuer's door), and the
+            start of the enrollment protocol's name. The same for every
+            program of one network.
+
+    config APP_RELAY_NAME
+        string "Name of the configured core relay"
+        default "test"
+        help
+            The relay at APP_SERVER_V4 / APP_SERVER_V6 is
+            `<name>.core-relay.<network>`.
+
+    config APP_DISCOVERY_PORT
+        int "Local relay discovery: UDP port"
+        default 17373
+        help
+            The doorbell asks for local relays on its
+            network by multicast; relays must use the same port and groups.
+
+    config APP_DISCOVERY_GROUP_V4
+        string "Local relay discovery: IPv4 group"
+        default "239.255.73.83"
+
+    config APP_DISCOVERY_GROUP_V6
+        string "Local relay discovery: IPv6 group"
+        default "ff02::8073:7273"
+
+    config APP_MAX_PACKET
+        int "Largest QUIC packet, UDP payload (bytes)"
+        default 1232
+        range 1200 1452
+        help
+            Both ways and over IPv4 and IPv6: the relay is told not to send
+            larger ones either. 1232 fits the 1280-byte minimum of every
+            IPv6 path and leaves room on IPv4 for the tunnels of mobile
+            networks and ISPs. 1452 fills a 1500-byte frame and is lost on
+            paths with less, e.g. PPPoE (1492).
+
+    config APP_TEST_PATH_MTU
+        int "Test: imitate a path MTU (bytes, 0 = off)"
+        default 0
+        range 0 1500
+        help
+            Test only. Packets that would not fit an IP packet of this size
+            are not sent, as if a router on the way dropped them; 1492
+            imitates PPPoE.
+
+    config APP_ENROLL_PORT
+        int "Enrollment port (QUIC, tools/devtest)"
+        default 17002
+
+    config APP_ENROLL_TEST_RENEW
+        bool "Test: renew the certificate at every boot"
+        default n
+
+    config APP_RECONNECT_MAX_MS
+        int "Longest random wait before reconnecting to the relay (ms)"
+        default 60000
+        help
+            The reconnect window starts at 5 s and doubles after every lost
+            session. daphnis uses 10 minutes, for many devices after
+            an outage; 60 s suits the test setup, where the relay runs in
+            Docker on a computer that sleeps.
+
+    config APP_BOOT_TESTS
+        bool "Run the Stage 2 and 3 tests (TLS, QUIC) at every boot"
+        default n
+        help
+            Handshakes and rejection tests against tools/devtest and the
+            QUIC echo tests, before the session with the relay starts.
+            Costs about 3 s at boot.
+
+    config APP_DEVTEST_TLS_PORT
+        int "Test TLS peer port (TCP, tools/devtest)"
+        default 17003
+
+endmenu

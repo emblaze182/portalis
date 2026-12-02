@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300">
+  <!-- Idle logo of the doorbell's picture area: an invented company
+       for the demo. Background is the screen's #1A1E24. -->
+  <rect width="400" height="300" fill="#1A1E24"/>
+  <path d="M168 158 V100 a32 32 0 0 1 64 0 V158" fill="none" stroke="#4C8DFF" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="216" cy="128" r="7" fill="#FFC400"/>
+  <text x="200" y="214" text-anchor="middle" font-family="Space Grotesk, Arial, sans-serif" font-weight="700" font-size="40" letter-spacing="8" fill="#FFFFFF">PORT<tspan fill="#4C8DFF">A</tspan>LIS</text>
+  <text x="200" y="244" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-weight="600" font-size="13" letter-spacing="4" fill="#7FA9F0">DOOR SYSTEMS</text>
+</svg>

@@ -1,0 +1,17 @@
+[package]
+name = "fwservice"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Firmware service behind the daphnis relay: hears the doorbells' hello, offers images, answers FETCH"
+
+# The daphnis crates come from a git archive of the pinned daphnis commit, unpacked
+# next to this crate by build.sh, as for tools/rsstub.
+[dependencies]
+moqt = { path = "../com/crates/moqt" }
+moqt-quic = { path = "../com/crates/moqt-quic" }
+quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rcgen = { version = "=0.13.2", default-features = false, features = ["ring", "pem", "x509-parser"] }
+ring = "0.17"
+time = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }

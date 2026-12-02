@@ -1,0 +1,19 @@
+dependencies:
+  idf: ">=5.4"
+
+  esp_video:
+    version: ">=2.2,<3.0"
+    public: true
+  waveshare/esp32_p4_platform: "2.0.1"
+  # Local copy with OV5647 Bayer-order fix for Waveshare RPi Camera (B)
+  espressif/esp_cam_sensor:
+    override_path: "../components/esp_cam_sensor"
+  # ESP32-P4 / IDF 6.1: BSP 2.0.1 uses esp_lvgl_adapter 0.6.x.
+  # Its legacy headers trigger -Werror=cpp with LVGL 9.6 on IDF 6.
+  # Remove this cap after the BSP supports an adapter with LVGL 9.6 headers.
+  lvgl/lvgl:
+    version: ">=9.3,<9.6"
+  # Stage 7: voice. Audio front end (AEC, NS, AGC, VAD) and Opus. Vendor
+  # binaries, allowed for this prototype (open source covers our own code).
+  espressif/esp-sr: "2.6.2"
+  espressif/esp_audio_codec: "2.6.2"

@@ -1,0 +1,19 @@
+# Rules on the name tree for the daphnis relay, configuration only.
+# Every device may publish and subscribe in its own name; this adds:
+# who            what        where
+# Test desks behind the web relay (xx/desk/<user>) reach and hear the test
+# doorbells. `*` matches one whole level only.
+xx/desk/*        publish     xx/test/**
+xx/desk/*        subscribe   xx/test/**
+# Firmware updates: the firmware service announces the images,
+# hears the doorbells' hello and offers on <doorbell>/system; doorbells
+# fetch the images. The relay keeps fetched images (--cache fw/**).
+xx/service/firmware  publish     fw/**
+xx/service/firmware  publish     xx/test/**
+xx/service/firmware  subscribe   xx/test/**
+xx/test/*            subscribe   fw/**
+# Periodic test calls: the test service hears the doorbells, answers
+# their test calls on <doorbell>/in and audio-in, and tells the desks of a
+# missing test on <doorbell>/testcall.
+xx/service/testcall  publish     xx/test/**
+xx/service/testcall  subscribe   xx/test/**

@@ -1,0 +1,122 @@
+# Doorbell server parts on an internet server (x86_64).
+# Started by ./install.sh; afterwards: docker compose up -d / down / logs -f
+name: com-server
+
+services:
+  # Time for the doorbells (CONFIG_NET_SNTP_SERVER_LOCAL): this host's
+  # clock, answered at once, so a doorbell does not wait on the public pool.
+  ntp:
+    image: portalis/ntp:amd64
+    ports:
+      - "123:123/udp"
+    restart: unless-stopped
+
+  # Server certificates from the test issuer in data/issuer.*: the relay's
+  # (test.core-relay.relay-net) and the stand-ins'. No port published.
+  devtest:
+    image: portalis/devtest:amd64
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+
+  # The daphnis relay, unchanged, from daphnis commit @DAPHNIS_COMMIT@. The doorbell connects here.
+  comrelay:
+    image: portalis/comrelay:@DAPHNIS_COMMIT@-amd64
+    command: ["--listen", "[::]:17443", "--network", "relay-net",
+              "--cert", "/data/relay.der", "--key", "/data/relay.key.der",
+              "--device-issuer", "/data/issuer.der",
+              "--name", "test", "--idle", "30", "--stats", "60",
+              "--rules", "/rules/rules.txt",
+              "--cache", "fw/**"]
+    volumes:
+      - ./data:/data:ro
+      - ./rules.txt:/rules/rules.txt:ro
+    ports:
+      - "17443:17443/udp"
+      - "17002:17002/udp"         # the issuer's enrollment door, in this network namespace
+    depends_on:
+      - devtest
+    restart: unless-stopped
+
+  # daphnis's issuer service: the enrollment door on
+  # udp 17002 takes birth certificates only (checked against data/factory.der)
+  # and gives 30 days for the doorbell's own name; renewal goes over the
+  # relay, where it watches xx/test for `cert-request` and answers on the
+  # doorbell's `cert`. It shares the relay's network namespace (--relay takes
+  # an address). Serials in data/blocked.txt are refused; data/enrolled.log
+  # lists every certificate.
+  issuer:
+    image: portalis/issuer:@DAPHNIS_COMMIT@-amd64
+    command: ["serve", "--network", "relay-net", "--dir", "/data",
+              "--factory", "/data/factory.der",
+              "--host", "test.enroll.relay-net",
+              "--birth-name", "xx/test/doorbell-{serial}",
+              "--relay", "test=127.0.0.1:17443", "--watch", "xx/test"]
+    network_mode: "service:comrelay"
+    volumes:
+      - ./data:/data
+    depends_on:
+      - comrelay
+    restart: unless-stopped
+
+  # Firmware updates over the relay: images in ./fw/<setup>/<version>.bin,
+  # rollout in ./fw/rollout.txt, canaries in ./fw/canary.txt, selective
+  # pushes in ./fw/push.txt. Talks only to the relay; no port of its own.
+  fwservice:
+    image: portalis/fwservice:amd64
+    environment:
+      RELAY: "comrelay:17443"
+    volumes:
+      - ./data:/data:ro
+      - ./fw:/fw:ro
+    depends_on:
+      - comrelay
+    restart: unless-stopped
+
+  # Periodic test calls: answers the doorbells' test calls, scores
+  # the audio and tells the desks of a missing test. Its record of every
+  # doorbell's tests is ./testcall/tests.json. Talks only to the relay.
+  testcall:
+    image: portalis/testcall:amd64
+    environment:
+      RELAY: "comrelay:17443"
+    volumes:
+      - ./data:/data:ro
+      - ./testcall:/state
+    depends_on:
+      - comrelay
+    restart: unless-stopped
+
+  # The desk page and its WebTransport bridge to the relay:
+  # https://<server> on the standard port 443, so it is reachable from
+  # networks that only allow web ports (self-signed certificate, accept it
+  # once). The old https://<server>:8443 still works.
+  webrelay:
+    image: portalis/webrelay:amd64
+    environment:
+      RELAY: "comrelay:17443"
+      DOORBELL: "${DOORBELL}"
+      WEB_USERS: "${WEB_USERS}"
+      HTTPS_PORT: "443"
+      WT_PORT: "443"                  # WebTransport, udp
+    volumes:
+      - ./data:/data:ro
+      - ./state:/state
+    ports:
+      - "127.0.0.1:8080:8080/tcp"   # plain HTTP only on the server itself
+      - "443:443/tcp"
+      - "443:443/udp"
+      - "8443:443/tcp"
+    depends_on:
+      - comrelay
+    restart: unless-stopped
+
+# IPv6 inside Docker, so IPv6 packets reach the relay directly
+# (Docker 27 or newer).
+networks:
+  default:
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: 172.30.66.0/24
+        - subnet: fd66:d00b:e11::/64

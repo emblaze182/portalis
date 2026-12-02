@@ -1,0 +1,109 @@
+# This file was generated using idf.py save-defconfig. It can be edited manually.
+# Espressif IoT Development Framework (ESP-IDF) 5.4.0 Project Minimal Configuration
+#
+CONFIG_IDF_TARGET="esp32p4"
+# ESP32-P4 silicon v3.x (board reports ROM esp32p4-eco7)
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=n
+CONFIG_ESP32P4_REV_MIN_300=y
+# Waveshare 4.3-DSI-TOUCH-A (480x800, ST7701)
+CONFIG_BSP_LCD_TYPE_480_800_4_3_INCH_A=y
+# Network (Stage 1): raw lwIP API from other tasks needs core locking;
+# IPv6 with SLAAC for global addresses.
+CONFIG_LWIP_TCPIP_CORE_LOCKING=y
+CONFIG_LWIP_IPV6=y
+CONFIG_LWIP_IPV6_AUTOCONFIG=y
+# Keep the P4 bootloader within the default 0x8000 partition-table boundary.
+CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
+CONFIG_BOOTLOADER_LOG_LEVEL=2
+CONFIG_EXAMPLE_MIPI_CSI_SCCB_I2C_SCL_PIN=8
+CONFIG_EXAMPLE_MIPI_CSI_SCCB_I2C_SDA_PIN=7
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_SPEED_200M=y
+CONFIG_FREERTOS_HZ=1000
+CONFIG_LWIP_HOOK_IP6_INPUT_NONE=y
+CONFIG_CAMERA_OV5647=y
+# Full-sensor 2x2 binned mode = widest field of view the OV5647 offers
+CONFIG_CAMERA_OV5647_MIPI_RAW10_1280X960_BINNING_45FPS=y
+CONFIG_CAMERA_OV5647_MIPI_DEFAULT_FMT_RAW10_1280X960_BINNING_45FPS=y
+CONFIG_CAM_CTRL_SPI_ENABLE=n
+CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y
+CONFIG_IDF_EXPERIMENTAL_FEATURES=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+# NOTE: Waveshare's example also sets CONFIG_SPIRAM_XIP_FROM_PSRAM=y,
+# CONFIG_CACHE_L2_CACHE_256KB=y and CONFIG_CACHE_L2_CACHE_LINE_128B=y.
+# On this board (P4 rev v3.2, IDF v6.1.1) those caused intermittent
+# "Store access fault" panics at boot (~50% of resets). With IDF defaults
+# (code in flash, 128KB/64B L2 cache) 15/15 resets booted cleanly.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=10240
+CONFIG_FREERTOS_VTASKLIST_INCLUDE_COREID=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+CONFIG_LV_USE_CLIB_MALLOC=y
+CONFIG_LV_USE_CLIB_STRING=y
+CONFIG_LV_USE_CLIB_SPRINTF=y
+CONFIG_LV_DEF_REFR_PERIOD=66
+CONFIG_LV_OS_FREERTOS=y
+CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=2
+CONFIG_LV_FONT_MONTSERRAT_12=y
+CONFIG_LV_FONT_MONTSERRAT_16=y
+CONFIG_LV_FONT_MONTSERRAT_18=y
+CONFIG_LV_FONT_MONTSERRAT_20=y
+# Stage 6: the bell button and the call symbols
+CONFIG_LV_FONT_MONTSERRAT_28=y
+CONFIG_LV_FONT_MONTSERRAT_48=y
+CONFIG_LV_FONT_MONTSERRAT_22=y
+CONFIG_LV_FONT_MONTSERRAT_24=y
+CONFIG_LV_FONT_MONTSERRAT_26=y
+CONFIG_LV_USE_FONT_COMPRESSED=y
+CONFIG_LV_TXT_BREAK_CHARS=" ,.;:-_"
+# CONFIG_LV_USE_SYSMON is not set
+# CONFIG_LV_USE_PERF_MONITOR is not set
+CONFIG_LV_USE_IMGFONT=y
+CONFIG_LV_USE_DEMO_WIDGETS=y
+CONFIG_LV_USE_DEMO_BENCHMARK=y
+CONFIG_LV_USE_DEMO_RENDER=y
+CONFIG_LV_USE_DEMO_SCROLL=y
+CONFIG_LV_USE_DEMO_STRESS=y
+CONFIG_LV_USE_DEMO_TRANSFORM=y
+CONFIG_LV_USE_DEMO_MUSIC=y
+CONFIG_LV_DEMO_MUSIC_AUTO_PLAY=y
+CONFIG_LV_USE_DEMO_FLEX_LAYOUT=y
+CONFIG_LV_USE_DEMO_MULTILANG=y
+CONFIG_IDF_EXPERIMENTAL_FEATURES=y
+CONFIG_BSP_LCD_DPI_BUFFER_NUMS=2
+
+# Time: a local SNTP server first, then the public pool (net_time.c); no
+# random wait before the first request.
+# local IPv4, local IPv6, public (IPv6 only networks: net_time.c)
+CONFIG_LWIP_SNTP_MAX_SERVERS=3
+# DNS servers from the router's advertisements (RDNSS), for IPv6 only networks
+CONFIG_LWIP_IPV6_RDNSS_MAX_DNS_SERVERS=2
+# CONFIG_LWIP_SNTP_STARTUP_DELAY is not set
+
+# Voice front end: neural noise suppression and voice detection from the
+# model partition. The WebRTC noise suppressor of esp-sr 2.6.2 added a steady
+# -30 dBFS noise floor.
+CONFIG_SR_NSN_NSNET2=y
+CONFIG_SR_VADN_VADNET1_MEDIUM=y
+
+# Stage 8: the hardware H.264 encoder as an esp_video device (/dev/video11)
+CONFIG_ESP_VIDEO_ENABLE_HW_H264_VIDEO_DEVICE=y
+# LVGL draws images and fills with the P4's 2D unit
+CONFIG_LV_USE_PPA=y
+CONFIG_LV_USE_PPA_IMG=y
+CONFIG_LV_DRAW_BUF_ALIGN=64
+
+# Firmware updates over the relay: images signed with the release key
+# (local/release/fw-signing.pem, not in the repository), checked by the
+# running firmware before it switches; no secure boot, no eFuse. A new
+# image must confirm itself (registered at the relay) or the bootloader
+# returns to the previous one.
+CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y
+CONFIG_SECURE_SIGNED_APPS_ECDSA_V2_SCHEME=y
+CONFIG_SECURE_BOOT_ECDSA_KEY_LEN_256_BITS=y
+CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y
+CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=y
+CONFIG_SECURE_BOOT_SIGNING_KEY="local/release/fw-signing.pem"
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
