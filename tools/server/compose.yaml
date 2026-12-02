@@ -47,7 +47,9 @@ services:
   # lists every certificate.
   issuer:
     image: portalis/issuer:@DAPHNIS_COMMIT@-amd64
-    command: ["serve", "--network", "relay-net", "--dir", "/data",
+    # --listen: daphnis's issuer listens on 17443 by default, at an address
+    # of its own; here it shares the relay's address, so it keeps 17002.
+    command: ["serve", "--network", "relay-net", "--dir", "/data", "--listen", "[::]:17002",
               "--factory", "/data/factory.der",
               "--host", "test.enroll.relay-net",
               "--birth-name", "xx/test/doorbell-{serial}",

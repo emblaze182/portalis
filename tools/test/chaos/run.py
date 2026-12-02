@@ -361,7 +361,8 @@ def main():
     for n in names or []:
         if n not in SCENARIOS:
             sys.exit("no scenario %s; there are: %s" % (n, " ".join(SCENARIOS)))
-    say("chaos run:", " ".join(names) if names else "soak")
+    say("chaos run:", " ".join(names) if names else "soak",
+        time.strftime("(started %Y-%m-%dT%H:%M:%SZ)", time.gmtime(t0)))
     t = time.time()                                      # the doorbell may register while the stack starts
     r = compose("up", "-d")
     if r.returncode:
@@ -395,6 +396,11 @@ def main():
         after = perf()
         say("memory after:", after)
         subprocess.run(["docker", "rm", "-f", "desk-test"], capture_output=True)
+        # The relay's log (its counters every minute, `streams_dropped` among
+        # them) is gone once the stack is put back: kept, times in UTC.
+        lr = compose("logs", "-t", "--no-color", "comrelay")
+        with open(os.path.join(OUT, "relay.log"), "w") as f:
+            f.write(lr.stdout)
         r = compose("up", "-d", "--remove-orphans", chaos=False)
         compose("restart", "issuer", "fwservice", "testcall", "webrelay", chaos=False)
         say("stack back as before" if r.returncode == 0 else "RESTORE FAILED: " + r.stderr[-300:])
