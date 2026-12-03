@@ -6,6 +6,8 @@ A video doorbell that speaks QUIC. One small board with a camera, a touch screen
 
 It is quite possibly the most over-engineered doorbell on this planet. That was the point.
 
+**New here?** [The overview in twelve slides](docs/overview.pdf) shows the idea, the architecture and the measured numbers of portalis and of the [daphnis](https://github.com/emblaze182/daphnis) network it runs on.
+
 > **Status: a proof of concept, nowhere near a product.** It runs on one family of boards on a bench. Interfaces, settings and the protocol change without notice, and nothing here has been installed at a real door. It is published to be read, built and taken apart.
 
 ## What makes it different
