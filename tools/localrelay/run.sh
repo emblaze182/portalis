@@ -22,9 +22,9 @@ docker run --rm -v portalis_devtest-data:/d -v "$dir":/o alpine \
 chmod 600 "$dir/gwrelay.key.der"
 v4=$(ipconfig getifaddr "$iface")
 index=$(python3 -c "import socket,sys; print(socket.if_nametoindex(sys.argv[1]))" "$iface")
-echo "local relay gw on udp 17445, discovery on $iface ($v4, %$index), up to 127.0.0.1:17443"
+echo "local relay gw on udp 17446, discovery on $iface ($v4, %$index), up to 127.0.0.1:17443"
 exec "$root/build-localrelay/moqt-relay" \
-    --listen "[::]:17445" --network relay-net \
+    --listen "[::]:17446" --network relay-net \
     --cert "$dir/gwrelay.der" --key "$dir/gwrelay.key.der" \
     --device-issuer "$dir/issuer.der" \
     --name gw --idle 30 --stats 60 \

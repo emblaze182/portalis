@@ -157,7 +157,18 @@ fn write_relay_identity(issuer: &Issuer, dir: &Path) {
     );
     fs::write(dir.join("gwrelay.der"), cert.as_ref()).unwrap();
     fs::write(dir.join("gwrelay.key.der"), key.secret_der()).unwrap();
-    println!("relay, call server and local relay identities written to {}", dir.display());
+    // The director (tools/director), which tells a doorbell where to
+    // connect when it finds no local relay: `test.director.relay-net`.
+    let director = server_name("test", "director");
+    let (cert, key) = server_identity(
+        issuer,
+        &director,
+        &[&director],
+        OffsetDateTime::now_utc() + time::Duration::days(30),
+    );
+    fs::write(dir.join("director.der"), cert.as_ref()).unwrap();
+    fs::write(dir.join("director.key.der"), key.secret_der()).unwrap();
+    println!("relay, call server, local relay and director identities written to {}", dir.display());
 }
 
 fn tls_config(issuer: &Issuer) -> Arc<ServerConfig> {

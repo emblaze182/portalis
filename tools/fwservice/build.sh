@@ -2,11 +2,11 @@
 # Build the firmware service against daphnis's MoQT crates at a pinned commit,
 # without touching the daphnis repository (git archive into a temporary context).
 #
-#   DAPHNIS_REPO=../daphnis DAPHNIS_COMMIT=ffa4be8 tools/fwservice/build.sh [platform]
+#   DAPHNIS_REPO=../daphnis DAPHNIS_COMMIT=b56513e tools/fwservice/build.sh [platform]
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 DAPHNIS_REPO=${DAPHNIS_REPO:-$here/../../../daphnis}
-DAPHNIS_COMMIT=${DAPHNIS_COMMIT:-ffa4be8}
+DAPHNIS_COMMIT=${DAPHNIS_COMMIT:-b56513e}
 platform=${1:-}
 
 ctx=$(mktemp -d)

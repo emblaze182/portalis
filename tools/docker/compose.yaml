@@ -27,6 +27,18 @@ services:
       - "123:123/udp"
     restart: unless-stopped
 
+  # The Docker VM's clock (tools/timeclient): chrony follows the Mac's
+  # clock once a second (tools/timeclient/mac.sh, run on the Mac), else the
+  # public pool. The VM's kernel then counts as synchronised, so the relays
+  # and the director tell their time through their own check, as on a
+  # server that keeps its time. It sets the clock of every container in the
+  # VM; stepped at the start only, slewed after.
+  timeclient:
+    build: ../timeclient
+    cap_add:
+      - SYS_TIME
+    restart: unless-stopped
+
   # Stage 2: the test issuer's server certificates (relays, call server
   # stand-in, test peers, all `<name>.<role>.relay-net`) and the
   # rustls QUIC-TLS peers (tcp 17003-17007). The issuer and factory.der
@@ -44,19 +56,44 @@ services:
   # (tools/comrelay/build.sh builds the image). It uses the relay
   # certificate devtest writes, and checks devices against the test issuer.
   comrelay:
-    image: portalis-comrelay:ffa4be8
+    image: portalis-comrelay:b56513e
     command: ["--listen", "[::]:17443", "--network", "relay-net",
               "--cert", "/data/relay.der", "--key", "/data/relay.key.der",
               "--device-issuer", "/data/issuer.der",
               "--name", "test", "--idle", "30", "--stats", "60",
               "--rules", "/rules/rules.txt",
-              "--cache", "fw/**"]
+              "--cache", "fw/**",
+              "-f", "/bench/comrelay.toml"]
     volumes:
       - devtest-data:/data:ro
       - ./rules.txt:/rules/rules.txt:ro
+      # Its region, the addresses doorbells reach it at, and the director
+      # it reports to: this network's, not in the repository.
+      - ../../local/bench:/bench:ro
     ports:
       - "17443:17443/udp"
       - "17002:17002/udp"         # the issuer's enrollment door, in this network namespace
+    depends_on:
+      - devtest
+    restart: unless-stopped
+
+  # The daphnis director (tools/director/build.sh builds the image): a
+  # doorbell that finds no local relay asks it where to connect. The relay
+  # above reports to it; it answers with that relay at the address the
+  # relay announces. Its certificate from devtest; its plan and announced
+  # addresses in local/bench/ (director.toml, plan.txt). Port 17445 on the
+  # host, as the relay has 17443.
+  director:
+    image: portalis-director:b56513e
+    command: ["-f", "/bench/director.toml", "--network", "relay-net",
+              "--cert", "/data/director.der", "--key", "/data/director.key.der",
+              "--issuer", "/data/issuer.der", "--factory", "/data/factory.der",
+              "--plan", "/bench/plan.txt"]
+    volumes:
+      - devtest-data:/data:ro
+      - ../../local/bench:/bench:ro
+    ports:
+      - "17445:17443/udp"
     depends_on:
       - devtest
     restart: unless-stopped
@@ -70,7 +107,7 @@ services:
   # devtest-data (issuer.der, issuer.key.pem) and keeps blocked.txt and
   # enrolled.log there.
   issuer:
-    image: portalis-issuer:ffa4be8
+    image: portalis-issuer:b56513e
     # --listen: daphnis's issuer listens on 17443 by default, at an address
     # of its own; here it shares the relay's address, so it keeps 17002.
     command: ["serve", "--network", "relay-net", "--dir", "/data", "--listen", "[::]:17002",
@@ -89,7 +126,7 @@ services:
   # (tools/fwservice/build.sh builds the image). Images, rollout.txt and
   # canary.txt in local/fw/ (not in the repository): see tools/fwservice.
   fwservice:
-    image: portalis-fwservice:ffa4be8
+    image: portalis-fwservice:b56513e
     environment:
       RELAY: "comrelay:17443"
     volumes:
@@ -104,7 +141,7 @@ services:
   # test calls, scores the audio and tells the desks of a missing test; its
   # record of each doorbell's tests is in the testcall-state volume.
   testcall:
-    image: portalis-testcall:ffa4be8
+    image: portalis-testcall:b56513e
     environment:
       RELAY: "comrelay:17443"
     volumes:
@@ -119,7 +156,7 @@ services:
   # Only with `--profile stage4`: it publishes the doorbell's incoming
   # track, which the test desk takes from Stage 5 on.
   rsstub:
-    image: portalis-rsstub:ffa4be8
+    image: portalis-rsstub:b56513e
     profiles: ["stage4"]
     environment:
       RELAY: "comrelay:17443"

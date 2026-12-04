@@ -3,11 +3,11 @@
 # without touching that repository: the commit is exported with git archive
 # into a temporary build context.
 #
-#   DAPHNIS_REPO=../daphnis DAPHNIS_COMMIT=ffa4be8 tools/comrelay/build.sh
+#   DAPHNIS_REPO=../daphnis DAPHNIS_COMMIT=b56513e tools/comrelay/build.sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 DAPHNIS_REPO=${DAPHNIS_REPO:-$here/../../../daphnis}
-DAPHNIS_COMMIT=${DAPHNIS_COMMIT:-ffa4be8}
+DAPHNIS_COMMIT=${DAPHNIS_COMMIT:-b56513e}
 
 ctx=$(mktemp -d)
 trap 'rm -rf "$ctx"' EXIT

@@ -3,13 +3,16 @@
 within a moment of getting an address instead of waiting on the public
 pool. Answers every client request with this host's clock, stratum 2.
 Runs in local Docker (tools/docker/compose.yaml); Docker Desktop keeps the
-container's clock in step with the computer's."""
+container's clock in step with the computer's. Run natively on the Mac
+(tools/timeclient/mac.sh) it gives the bench's time client the Mac's own
+clock; BIND=127.0.0.1 keeps it off the network there."""
 import os
 import socket
 import struct
 import time
 
 PORT = int(os.environ.get('PORT', '123'))
+BIND = os.environ.get('BIND', '::')
 NTP_EPOCH = 2208988800          # seconds from 1900 to 1970
 
 
@@ -20,11 +23,14 @@ def ntp_time(t):
 
 
 def main():
-    # IPv6 and IPv4 on one socket, for doorbells on IPv6 only networks.
-    s = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
-    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-    s.bind(('::', PORT))
-    print(f'SNTP on udp {PORT}', flush=True)
+    if ':' in BIND:
+        # IPv6 and IPv4 on one socket, for doorbells on IPv6 only networks.
+        s = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+    else:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind((BIND, PORT))
+    print(f'SNTP on udp {BIND} {PORT}', flush=True)
     count = 0
     while True:
         data, peer = s.recvfrom(512)
