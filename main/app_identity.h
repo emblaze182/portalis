@@ -66,3 +66,7 @@ bool app_identity_renewal_answer(const uint8_t *data, size_t len);
 
 /* The renewal got no answer (session lost, timeout): tried again later. */
 void app_identity_renewal_failed(const char *why);
+
+/* A relay refused our certificate (ended, unknown, or no certificate): the
+ * doorbell enrolls again with its birth certificate, at most every 10 min. */
+void app_identity_refused(const char *why);

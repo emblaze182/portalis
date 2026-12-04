@@ -161,9 +161,9 @@ static void show_status(void)
         struct tm tm;
         gmtime_r(&sec, &tm);
         strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tm);
-        debug_overlay_printf(5, "TIME %s UTC", buf);
+        debug_overlay_printf(5, "TIME %s UTC%s", buf, net_time_is_agreed() ? "" : " (one source)");
     } else {
-        debug_overlay_printf(5, "TIME waiting for SNTP");
+        debug_overlay_printf(5, "TIME waiting for a relay");
     }
 
 #if CONFIG_APP_BOOT_TESTS
@@ -194,7 +194,7 @@ static void net_test_task(void *arg)
     bool ready = false;
     int64_t last_log = 0;
     while (1) {
-        if (!ready && net_if_is_up() && net_time_is_synced()) {
+        if (!ready && net_if_is_up()) {
             ready = true;
 #if CONFIG_APP_BOOT_TESTS
             if (net_udp_open(CONFIG_APP_NET_TEST_UDP_PORT, on_echo, NULL, &s_echo) != ESP_OK) {
@@ -220,7 +220,7 @@ static void net_test_task(void *arg)
             if (!net_if_is_up()) {
                 ESP_LOGW(TAG, "no address yet");
             } else if (!net_time_is_synced()) {
-                ESP_LOGW(TAG, "time not synced yet");
+                ESP_LOGW(TAG, "no time from a relay yet");
             } else {
 #if CONFIG_APP_BOOT_TESTS
                 ESP_LOGI(TAG, "echo %lu, srv v4 %lu/%lu, v6 %lu/%lu",

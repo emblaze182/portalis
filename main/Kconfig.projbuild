@@ -127,6 +127,25 @@ menu "Doorbell app"
             The relay at APP_SERVER_V4 / APP_SERVER_V6 is
             `<name>.core-relay.<network>`.
 
+    config APP_DIRECTORS
+        string "Directors, as a director's answer lists them (empty = none)"
+        default ""
+        help
+            The directors the doorbell asks where to connect, when no local
+            relay can be reached and before its first answer: JSON as in a
+            director's answer, e.g.
+            {"directors":[{"name":"d1.director.relay-net","address":"192.0.2.2:17443","address6":"[2001:db8::2]:17443"}]}
+            Every answer's list replaces it (kept in flash). Set it in
+            sdkconfig.defaults.local.
+
+    config APP_DIRECTOR_DNS
+        string "DNS name of the directors (empty = none)"
+        default ""
+        help
+            Looked up (AAAA, then A) when no director on the list could be
+            reached. Any director of this network may answer there; its
+            port is APP_RELAY_PORT.
+
     config APP_DISCOVERY_PORT
         int "Local relay discovery: UDP port"
         default 17373

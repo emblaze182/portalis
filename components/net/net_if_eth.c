@@ -97,7 +97,10 @@ static void on_ip_event(void *arg, esp_event_base_t base, int32_t id, void *data
         }
         ESP_LOGI(TAG, "IPv6 " IPV6STR " (%s)", IPV62STR(e->ip6_info.ip),
                  net_if_ip6_type_name(&e->ip6_info.ip));
-        xEventGroupSetBits(s_bits, BIT_IP6);
+        /* Up only with an address that reaches past the link: a link-local
+         * one alone (before DHCP or SLAAC) reaches no server. */
+        esp_ip6_addr_type_t t = esp_netif_ip6_get_addr_type(&e->ip6_info.ip);
+        if (t == ESP_IP6_ADDR_IS_GLOBAL || t == ESP_IP6_ADDR_IS_UNIQUE_LOCAL) xEventGroupSetBits(s_bits, BIT_IP6);
         notify(NET_IF_EVENT_GOT_IP6);
         break;
     }

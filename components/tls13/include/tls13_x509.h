@@ -40,6 +40,11 @@ bool x509_signed_by(const x509_cert_t *cert, const x509_cert_t *issuer);
 /* True if `name` is one of the certificate's DNS names (exact, no wildcards). */
 bool x509_has_dns_name(const x509_cert_t *cert, const char *name);
 
+/* True if the certificate is valid at `now_s` (seconds since 1970). With
+ * `floor_only`, `now_s` is a time the clock is known to be past, not the
+ * time itself: only the end is checked against it. */
+bool x509_valid_at(const x509_cert_t *cert, int64_t now_s, bool floor_only);
+
 /* ECDSA signature: DER Ecdsa-Sig-Value <-> 32-byte r and s. */
 int x509_ecdsa_sig_decode(const uint8_t *der, size_t len, uint8_t r[32], uint8_t s[32]);
 size_t x509_ecdsa_sig_encode(const uint8_t r[32], const uint8_t s[32], uint8_t *out, size_t cap);

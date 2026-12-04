@@ -503,12 +503,18 @@ static int on_certificate(tls13_client_t *c, const uint8_t *msg, size_t len)
     if (!x509_signed_by(&leaf, &ca)) {
         return fail(c, TLS13_ALERT_UNKNOWN_CA, "server certificate not from our issuer");
     }
-    int64_t now = c->cfg.now_ms / 1000;
-    if (now < leaf.not_before || now > leaf.not_after) {
+    if (!x509_valid_at(&leaf, c->cfg.now_ms / 1000, c->cfg.now_is_floor)) {
         return fail(c, TLS13_ALERT_CERTIFICATE_EXPIRED, "server certificate not valid now");
     }
+    const char *suffix = c->cfg.server_cn_suffix;
+    if (suffix) {
+        size_t n = strlen(leaf.cn), sl = strlen(suffix);
+        if (n <= sl || strcmp(leaf.cn + n - sl, suffix) != 0 || !x509_has_dns_name(&leaf, leaf.cn)) {
+            return fail(c, TLS13_ALERT_BAD_CERTIFICATE, "server of another role or network");
+        }
+    }
     const char *old = c->cfg.server_old_name;
-    bool old_ok = old && x509_has_dns_name(&leaf, old) && strcmp(leaf.cn, old) == 0;
+    bool old_ok = suffix || (old && x509_has_dns_name(&leaf, old) && strcmp(leaf.cn, old) == 0);
     if (!old_ok && c->cfg.server_name && !x509_has_dns_name(&leaf, c->cfg.server_name)) {
         return fail(c, TLS13_ALERT_BAD_CERTIFICATE, "server name not in certificate");
     }

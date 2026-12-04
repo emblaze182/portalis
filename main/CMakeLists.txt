@@ -2,7 +2,7 @@ set(srcs "main.c" "app_hw.c" "app_net_test.c"
          "app_tls_test.c" "app_quic_test.c" "app_session.c" "app_moqt.c" "app_signal.c" "app_call.c"
          "app_voice.c" "app_identity.c" "app_button.c" "app_leds.c" "app_update.c"
          "app_settings.c" "app_status.c" "app_test.c" "app_bell.c" "app_console.c" "app_discovery.c"
-         "app_media.c"
+         "app_media.c" "app_director.c" "dir_answer.c"
          # Camera and display are found at start: their code is always
          # in, and stays idle without them; app_headless.c takes the status
          # to the log without a display.

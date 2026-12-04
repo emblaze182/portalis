@@ -27,3 +27,26 @@ cc -std=gnu11 -O1 -g -Wall -Wextra -Wno-deprecated-declarations $san -include "$
    "$here/test_renewal.c" "$here/stubs/crypto_openssl.c" "$root/components/tls13/x509.c" \
    -L "$ossl/lib" -lcrypto -o "$out/test_renewal"
 "$out/test_renewal"
+
+# The time from the servers (components/net/time_rules.c) and the
+# certificate check against a floor (x509_valid_at, components/tls13/x509.c).
+cc -std=gnu11 -O1 -g -Wall -Wextra -Wno-deprecated-declarations $san -include "$here/stubs/host.h" \
+   -I "$ossl/include" -I "$root/components/dcrypto/include" -I "$root/components/tls13/include" \
+   -I "$root/components/net/include" \
+   "$here/test_time.c" "$root/components/net/time_rules.c" "$here/stubs/crypto_openssl.c" \
+   "$root/components/tls13/x509.c" -L "$ossl/lib" -lcrypto -o "$out/test_time"
+"$out/test_time"
+
+# The director's answer and the list of directors (main/dir_answer.c).
+cc -std=gnu11 -O1 -g -Wall -Wextra $san -include "$here/stubs/host.h" -I "$root/main" -I "$cjson" \
+   "$here/test_director.c" "$root/main/dir_answer.c" "$out/cJSON.o" -o "$out/test_director"
+"$out/test_director"
+
+# The MoQT client's incoming signal track on a slow line
+# (components/moqt/moq_client.c over a stand-in for QUIC).
+fz=$here/../fuzz
+cc -std=gnu11 -O1 -g -Wall -Wextra $san -include "$here/stubs/host.h" -I "$fz/stubs" \
+   -I "$root/components/dcrypto/include" -I "$root/components/tls13/include" \
+   -I "$root/components/quic/include" -I "$root/components/moqt/include" \
+   "$here/test_moq.c" "$root/components/moqt/moq_client.c" -o "$out/test_moq"
+"$out/test_moq"

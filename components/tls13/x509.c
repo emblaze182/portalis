@@ -342,6 +342,12 @@ bool x509_signed_by(const x509_cert_t *c, const x509_cert_t *issuer)
     return dc_p256_verify(issuer->pub, hash, c->sig_r, c->sig_s) == 0;
 }
 
+bool x509_valid_at(const x509_cert_t *c, int64_t now_s, bool floor_only)
+{
+    if (now_s > c->not_after) return false;
+    return floor_only || now_s >= c->not_before;
+}
+
 bool x509_has_dns_name(const x509_cert_t *c, const char *name)
 {
     if (!c->san || !name) {

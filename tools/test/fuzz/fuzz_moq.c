@@ -12,7 +12,7 @@
  *   2 time passes (data[0] x 100 ms) and moq_tick runs
  *   3 the application acts (data[0] picks: send a signal, a media object,
  *     open/write/close a video group, unsubscribe, end the publish, start or
- *     cancel a fetch)
+ *     cancel a fetch, subscribe to the relay's `.relay/directors`)
  */
 #include <string.h>
 #include "esp_timer.h"
@@ -103,14 +103,14 @@ static void on_fetch_done(void *ctx, bool ok, uint64_t code, const char *why)
     s_done++;
 }
 
-static int s_sub_audio, s_sub_video, s_pub;
+static int s_sub_audio, s_sub_video, s_sub_dir, s_pub;
 static int64_t s_group = -1;
 
 static void act(moq_client_t *m, const uint8_t *d, size_t n)
 {
     if (!n) return;
     static const uint8_t obj[64] = { 0x78 };
-    switch (d[0] % 9) {
+    switch (d[0] % 10) {
     case 0: moq_send_signal(m, d + 1, n - 1); break;
     case 1: moq_media_send(m, s_pub, n, n * 960, d + 1, n - 1); break;
     case 2: s_group = moq_media_group_open(m, s_pub, n, 4096); break;
@@ -126,7 +126,12 @@ static void act(moq_client_t *m, const uint8_t *d, size_t n)
     case 5: moq_media_unsubscribe(m, s_sub_audio); s_sub_audio = moq_media_subscribe(m, "audio-in", on_media, NULL); break;
     case 6: moq_media_done(m, s_pub); s_pub = moq_media_publish(m, "audio-out", 2); break;
     case 7: moq_fetch(m, "fw/p4-nano", "2.7.10", 0, 0, 1, 0, on_piece, on_fetch_done, NULL); break;
-    default: moq_fetch_cancel(m); break;
+    case 8: moq_fetch_cancel(m); break;
+    default:
+        if (s_sub_dir >= 0) moq_media_unsubscribe(m, s_sub_dir);
+        s_sub_dir = moq_relay_subscribe(m, "directors", on_part, NULL);
+        if (s_sub_dir >= 0) (void)moq_relay_subscribed(m, s_sub_dir);
+        break;
     }
 }
 
@@ -137,6 +142,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     s_writes = s_cancels = s_signals = s_media = s_parts = s_pieces = s_done = 0;
     s_gone_n = 0;
     s_group = -1;
+    s_sub_dir = -1;
     fz_now_us = 1000000;
     moq_callbacks_t cb = { cb_state, cb_signal, cb_pub, cb_goaway, cb_reach, NULL };
     bool move = size && (data[0] & 0x80);
@@ -168,9 +174,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         }
     }
     if (fz_verbose()) {
+        uint64_t relay_time = 0;
+        bool has_time = moq_relay_time(m, &relay_time);
         printf("moq: state %d, signals %d, media %d, picture pieces %d, fetch pieces %d, fetch done %d, "
-               "writes %d, cancels %d\n", moq_state(m), s_signals, s_media, s_parts, s_pieces, s_done,
-               s_writes, s_cancels);
+               "writes %d, cancels %d, relay time %s%llu\n", moq_state(m), s_signals, s_media, s_parts, s_pieces,
+               s_done, s_writes, s_cancels, has_time ? "" : "none ", (unsigned long long)relay_time);
     }
     (void)s_sub_video;
     moq_client_free(m);

@@ -37,16 +37,17 @@ typedef void (*net_if_event_cb_t)(net_if_event_t event, void *ctx);
  */
 esp_err_t net_if_start(net_if_event_cb_t cb, void *ctx);
 
-/* True while the link is up and at least one usable address exists. */
+/* True while the link is up and at least one usable address exists: IPv4,
+ * or a global or unique local IPv6 address (link-local alone is not). */
 bool net_if_is_up(void);
 
-/* Wait until the link is up and an IPv4 or IPv6 address is assigned. */
+/* Wait until net_if_is_up(). */
 esp_err_t net_if_wait_up(TickType_t timeout);
 
 /* Log the link state and all current addresses. */
 void net_if_log_addresses(void);
 
-/* The underlying esp_netif, for services such as SNTP. NULL before start. */
+/* The underlying esp_netif. NULL before start. */
 esp_netif_t *net_if_netif(void);
 
 /* "link-local", "ULA", "global" or "other". */

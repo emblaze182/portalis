@@ -22,8 +22,8 @@
 
 static void session_task(void *arg)
 {
-    debug_overlay_printf(STATUS_LINE, "TLS  waiting for network and time");
-    while (!net_if_is_up() || !net_time_is_synced()) {
+    debug_overlay_printf(STATUS_LINE, "TLS  waiting for the network");
+    while (!net_if_is_up()) {                          /* time comes from the relay */
         vTaskDelay(pdMS_TO_TICKS(500));
     }
     app_identity_init();                               /* until enrolled */

@@ -41,6 +41,7 @@ typedef struct {
     const char *server_name;
     const char *server_cn;            /* expected role and name */
     const char *server_old_name;      /* also accepted as name and CN */
+    const char *server_cn_suffix;     /* instead: any CN ending in it (tls13.h) */
     const char *alpn;
     const uint8_t *ca_der;
     size_t ca_len;
@@ -51,6 +52,9 @@ typedef struct {
     uint32_t idle_timeout_ms;         /* ours; the smaller of both applies */
     uint32_t keep_alive_ms;           /* PING after this long without sending; 0 = off */
     int64_t wall_clock_ms;            /* for certificate validity and ticket age */
+    bool wall_clock_is_floor;         /* only a time the clock is past: certificate ends only */
+    bool to_core;                     /* start on core `core` of a server of several cores: */
+    uint8_t core;                     /*   the first byte of our first connection ID names it */
     uint16_t max_packet;              /* UDP payload limit both ways, QC_INITIAL_SIZE..QC_MAX_PACKET; 0 = QC_MAX_PACKET */
     qc_callbacks_t cb;
 } qc_config_t;
@@ -75,8 +79,13 @@ void qc_on_timeout(qc_conn_t *c, uint64_t now_us);
 bool qc_is_connected(const qc_conn_t *c);
 /* Once closed: the reason given (by us or the peer), else NULL. */
 const char *qc_close_reason(const qc_conn_t *c, bool *by_peer);
+/* Once closed: its error code, and whether the peer closed with an
+ * application (MoQT) error rather than a transport one; 0 before. */
+uint64_t qc_close_error(const qc_conn_t *c, bool *app);
 bool qc_is_closed(const qc_conn_t *c);
 bool qc_is_resumed(const qc_conn_t *c);
+/* The name (CN) of the server's certificate, once checked; else NULL. */
+const char *qc_peer_name(const qc_conn_t *c);
 void qc_close(qc_conn_t *c, uint64_t error, const char *reason);
 void qc_get_stats(const qc_conn_t *c, qc_stats_t *st);
 

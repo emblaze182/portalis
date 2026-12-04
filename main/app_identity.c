@@ -46,6 +46,7 @@ static const char *TAG = "identity";
 #define RETRY_FIRST_S  10
 #define RETRY_MAX_S    300
 #define RENEW_CHECK_S  600              /* the renewal task looks this often */
+#define REFUSED_AGAIN_US (600 * 1000000LL)  /* at most one enrollment this often for refusals */
 #define RENEW_RETRY_US (10 * 60 * 1000000LL)  /* after a refusal: a new request then */
 #define RENEW_AGAIN_US (2 * 60 * 1000000LL)   /* no answer: the same request again then */
 #define CERT_MAX       1024
@@ -111,11 +112,14 @@ static bool working_valid(const uint8_t key[32], const uint8_t *cert, size_t len
         dc_p256_public(key, pub) != 0) {
         return false;
     }
-    int64_t now = net_time_now_ms() / 1000;
+    /* Before an agreed time, only the end against the floor (net_time.h):
+     * a certificate issued after the floor is not "not yet valid". */
+    bool floor_only;
+    int64_t now = net_time_check_ms(&floor_only) / 1000;
     if (nb) *nb = c.not_before;
     if (na) *na = c.not_after;
     return memcmp(c.pub, pub, 65) == 0 && x509_signed_by(&c, &ca) && strcmp(c.cn, s_name) == 0 &&
-           now >= c.not_before && now + margin_s < c.not_after;
+           (floor_only || now >= c.not_before) && now + margin_s < c.not_after;
 }
 
 static void load_birth(void)
@@ -229,6 +233,8 @@ static int enroll(const uint8_t *show_key, const uint8_t *show_cert, size_t show
         if (k < n - 1) e.connect_limit_us = V6_CONNECT_US;   /* IPv4 is left to try */
         size_t ca_len;
         const uint8_t *ca = app_identity_ca(&ca_len);
+        bool floor_only;
+        int64_t check_ms = net_time_check_ms(&floor_only);
         qc_driver_config_t cfg = {
             .qc = {
                 .server_name = ENROLL_HOST,
@@ -238,7 +244,8 @@ static int enroll(const uint8_t *show_key, const uint8_t *show_cert, size_t show
                 .cert_der = show_cert, .cert_len = show_len,
                 .key = show_key,
                 .idle_timeout_ms = 10000,
-                .wall_clock_ms = net_time_now_ms(),
+                .wall_clock_ms = check_ms,
+                .wall_clock_is_floor = floor_only,
                 .max_packet = CONFIG_APP_MAX_PACKET,
                 .cb = { .stream_data = enr_stream, .closed = enr_closed, .ctx = &e },
             },
@@ -401,12 +408,37 @@ void app_identity_renewal_failed(const char *why)
     ESP_LOGW(TAG, "renewal: %s; the same request again in %lld s", why, (long long)(RENEW_AGAIN_US / 1000000));
 }
 
+/* A relay refused our certificate (app_identity_refused): without a time
+ * of its own the doorbell cannot tell that its certificate ran out while
+ * it was off, so the relay's word is taken and it enrolls again. */
+static TaskHandle_t s_renew_task;
+static volatile bool s_refused;
+static int64_t s_refused_enrolled_us = -REFUSED_AGAIN_US;
+
+void app_identity_refused(const char *why)
+{
+    int64_t now = esp_timer_get_time();
+    if (now - s_refused_enrolled_us < REFUSED_AGAIN_US) {
+        ESP_LOGW(TAG, "a relay refused our certificate (%s); enrolled again lately, not now", why);
+        return;
+    }
+    ESP_LOGW(TAG, "a relay refused our certificate (%s): enrolling with the birth certificate", why);
+    s_refused = true;
+    if (s_renew_task) xTaskNotifyGive(s_renew_task);
+}
+
 static void renew_task(void *arg)
 {
     int64_t check_s = s_renew_force ? 5 : RENEW_CHECK_S;
     while (1) {
-        vTaskDelay(pdMS_TO_TICKS(check_s * 1000));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(check_s * 1000));
         check_s = RENEW_CHECK_S;
+        if (s_refused) {
+            s_refused = false;
+            s_refused_enrolled_us = esp_timer_get_time();
+            if (net_if_is_up()) enroll_now();
+            continue;
+        }
         if (!net_time_is_synced()) continue;
         static uint8_t key[32], cert[CERT_MAX];
         size_t len = app_identity_get(key, cert, sizeof(cert));
@@ -466,5 +498,5 @@ esp_err_t app_identity_init(void)
         }
     }
     debug_overlay_printf(STATUS_LINE, "ID   %s", s_name);
-    return xTaskCreate(renew_task, "renew", 16 * 1024, NULL, 3, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
+    return xTaskCreate(renew_task, "renew", 16 * 1024, NULL, 3, &s_renew_task) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
 }

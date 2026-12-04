@@ -74,13 +74,9 @@ CONFIG_LV_USE_DEMO_MULTILANG=y
 CONFIG_IDF_EXPERIMENTAL_FEATURES=y
 CONFIG_BSP_LCD_DPI_BUFFER_NUMS=2
 
-# Time: a local SNTP server first, then the public pool (net_time.c); no
-# random wait before the first request.
-# local IPv4, local IPv6, public (IPv6 only networks: net_time.c)
-CONFIG_LWIP_SNTP_MAX_SERVERS=3
+# Time comes from the relays and the directors (net_time.c), not SNTP.
 # DNS servers from the router's advertisements (RDNSS), for IPv6 only networks
 CONFIG_LWIP_IPV6_RDNSS_MAX_DNS_SERVERS=2
-# CONFIG_LWIP_SNTP_STARTUP_DELAY is not set
 
 # Voice front end: neural noise suppression and voice detection from the
 # model partition. The WebRTC noise suppressor of esp-sr 2.6.2 added a steady

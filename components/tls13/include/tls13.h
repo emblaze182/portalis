@@ -50,6 +50,9 @@ typedef struct {
     const char *server_name;              /* SNI, checked against the certificate's DNS names */
     const char *server_cn;                /* if set, the certificate's CN must equal it */
     const char *server_old_name;          /* if set, also accepted as DNS name and CN together */
+    const char *server_cn_suffix;         /* if set, instead of server_name and server_cn: any
+                                           * CN ending in it that is also a DNS name of the
+                                           * certificate (a server found by DNS, of a role) */
     const char *alpn;                     /* e.g. "moqt-18" */
     const uint8_t *ca_der;                /* the issuer that signs servers and devices */
     size_t ca_len;
@@ -59,6 +62,7 @@ typedef struct {
     const uint8_t *transport_params;      /* QUIC transport parameters, opaque here */
     size_t transport_params_len;
     int64_t now_ms;                       /* wall clock, for certificate validity and ticket age */
+    bool now_is_floor;                    /* now_ms is only a time the clock is past: check certificate ends only */
     const tls13_ticket_t *resume;         /* resume with this ticket, or NULL */
     tls13_callbacks_t cb;
 } tls13_config_t;

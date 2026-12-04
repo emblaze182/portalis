@@ -137,6 +137,8 @@ static int run(const char *what, uint16_t port, const char *host, const char *cn
                const app_quic_identity_t *id, qt_t *t, const tls13_ticket_t *resume,
                qc_stats_t *st, bool *resumed)
 {
+    bool cfg_floor;
+    int64_t cfg_now = net_time_check_ms(&cfg_floor);
     qc_driver_config_t cfg = {
         .qc = {
             .server_name = host,
@@ -148,7 +150,8 @@ static int run(const char *what, uint16_t port, const char *host, const char *cn
             .resume = resume,
             .idle_timeout_ms = 30000,
             .keep_alive_ms = 5000,
-            .wall_clock_ms = net_time_now_ms(),
+            .wall_clock_ms = cfg_now,
+            .wall_clock_is_floor = cfg_floor,
             .cb = { .stream_data = on_stream, .datagram = on_datagram, .ticket = on_ticket,
                     .closed = on_closed, .ctx = t },
         },

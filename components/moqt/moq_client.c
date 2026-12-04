@@ -24,11 +24,13 @@ static const char *TAG = "moq";
 #define OPT_CONNECT_COUNT  0x3F02     /* daphnis moqt-location CONNECT_COUNT_OPTION */
 #define OPT_REACH          0x3F08     /* daphnis REACH_OPTION: send us REACH */
 #define OPT_MOVE           0x3F0A     /* daphnis MOVE_OPTION: a move, keep the older session */
+#define OPT_TIME           0x3F0E     /* daphnis TIME_OPTION: the relay's clock, Unix ms */
 #define MSG_REACH          0x3F10     /* daphnis, outside the draft */
 #define OPT_IMPLEMENTATION 0x07
 #define PARAM_RENDEZVOUS   0x04
 #define RENDEZVOUS_MS      (1ULL << 40)
 #define ERR_NOT_SUPPORTED  0x3
+#define RELAY_NS           ".relay"   /* daphnis moqt-location RELAY_NAMESPACE */
 
 #define MAX_TRACKED 32      /* QUIC lets the relay open 24 + 4 streams */
 #define BUF_CAP     2048
@@ -55,6 +57,15 @@ enum { ST_NONE, ST_PEER_CTRL, ST_REQ_IN, ST_REQ_OUT, ST_SUBGROUP, ST_PEER_REQ, S
 #define PUBLISH_DONE_TRACK_ENDED 0x2
 #define RESET_CANCELLED   0x1            /* daphnis reset::CANCELLED */
 #define MEDIA_RETRY_US    (1000 * 1000LL) /* after a refused media subscription */
+#define PREV_WATCH_US     (5000 * 1000LL) /* signals of an ended incoming track still logged */
+/* On a slow line a desk's signal stream can pass the control message it
+ * belongs with: one comes before the relay's SUBSCRIBE_OK names its alias
+ * (held, HELD_MAX at most, until it does), and the last can come after the
+ * PUBLISH_DONE that ends the desk's track, which counts the streams the
+ * relay sent: the desk is counted gone only when they have come, or after
+ * DRAIN_US. */
+#define HELD_MAX          4
+#define DRAIN_US          (2000 * 1000LL)
 /* Ending what a call used: a stream we finished is given GRACE_US to
  * close nicely (QUIC sends again what is lost), then it is dropped. A
  * relay's stream that belongs to nothing any more is dropped after GRACE_US
@@ -78,6 +89,8 @@ typedef struct {
     void *ctx;
     int keep;                   /* subgroups kept open at most, 0 all */
     uint32_t stopped;           /* subgroups stopped for a newer one */
+    bool relay;                 /* `.relay/<track>`: no rendezvous, asked once */
+    bool asked;                 /* its SUBSCRIBE went out */
 } media_sub_t;
 
 typedef struct {
@@ -120,6 +133,8 @@ typedef struct {
     /* an object being handed over in pieces */
     int part_sub;               /* media sub slot, -1 none */
     uint64_t obj_total, obj_off;
+    bool held;                  /* alias not yet known: kept unread */
+    bool fin;                   /* the stream ended while held */
 } track_t;
 
 struct moq_client {
@@ -131,12 +146,23 @@ struct moq_client {
     size_t ns_len;
     uint64_t connect_count;
     bool move;                    /* SETUP says MOVE_OPTION */
+    bool has_time;                /* the relay's SETUP said its time */
+    uint64_t relay_time_ms;
     bool in_retry;                /* the incoming track's SUBSCRIBE could not go out yet */
     moq_state_t state;
     uint64_t next_request;
     int64_t in_stream;          /* our waiting SUBSCRIBE */
     uint64_t in_alias;
     bool in_alias_known;
+    uint32_t in_subgroups;        /* subgroups seen on the incoming track since its SUBSCRIBE_OK */
+    uint64_t in_prev_alias;       /* the incoming track a publisher just ended, for a few seconds: */
+    int64_t in_prev_until_us;     /* signals still coming on it are logged (0: none) */
+    bool draining;                /* the desk's track ended, its last counted streams still coming: */
+    uint64_t drain_alias;         /* its signals are still taken, and the application */
+    uint64_t drain_count;         /* still sees the desk here */
+    uint64_t drain_got;
+    int64_t drain_until_us;
+    bool release_due;             /* a SUBSCRIBE_OK came: held subgroups to be read */
     int64_t out_stream;         /* our PUBLISH */
     bool out_ok, out_refused;
     uint64_t out_group;
@@ -234,6 +260,8 @@ static size_t put_prefixed(uint8_t *out, const void *d, size_t len)
 static void set_state(moq_client_t *m, moq_state_t st, const char *detail)
 {
     m->state = st;
+    if (st == MOQ_STATE_FAILED) m->draining = false;
+    if (m->draining) return;                           /* said when the desk's last signals came */
     if (m->cb.state) m->cb.state(m->cb.ctx, st, detail);
 }
 
@@ -353,8 +381,9 @@ static void send_subscribe_in(moq_client_t *m)
     set_state(m, MOQ_STATE_WAITING, "waiting SUBSCRIBE for the incoming track");
 }
 
-/* SUBSCRIBE `<device>/<track>` with rendezvous on a new request stream. */
-static int64_t send_subscribe(moq_client_t *m, const char *track)
+/* SUBSCRIBE `<device>/<track>` with rendezvous on a new request stream;
+ * `relay`: `.relay/<track>`, a track the relay serves itself, without. */
+static int64_t send_subscribe(moq_client_t *m, const char *track, bool relay)
 {
     int64_t id = qc_open_bidi(m->qc);
     if (id < 0) return -1;
@@ -362,12 +391,21 @@ static int64_t send_subscribe(moq_client_t *m, const char *track)
     size_t n = 0;
     n += moq_vi64_put(body + n, m->next_request);
     m->next_request += 2;
-    memcpy(body + n, m->ns, m->ns_len);
-    n += m->ns_len;
+    if (relay) {
+        n += moq_vi64_put(body + n, 1);                /* one field */
+        n += put_prefixed(body + n, RELAY_NS, sizeof(RELAY_NS) - 1);
+    } else {
+        memcpy(body + n, m->ns, m->ns_len);
+        n += m->ns_len;
+    }
     n += put_prefixed(body + n, track, strlen(track));
-    n += moq_vi64_put(body + n, 1);
-    n += moq_vi64_put(body + n, PARAM_RENDEZVOUS);
-    n += moq_vi64_put(body + n, RENDEZVOUS_MS);
+    if (relay) {
+        n += moq_vi64_put(body + n, 0);                /* no parameters */
+    } else {
+        n += moq_vi64_put(body + n, 1);
+        n += moq_vi64_put(body + n, PARAM_RENDEZVOUS);
+        n += moq_vi64_put(body + n, RENDEZVOUS_MS);
+    }
     size_t len = frame(msg, MSG_SUBSCRIBE, body, n);
     qc_stream_write(m->qc, (uint64_t)id, msg, len, false);
     return id;
@@ -587,8 +625,8 @@ static void on_request_error(moq_client_t *m, track_t *t, rd_t *r)
     char why[64] = "";
     if (reason) snprintf(why, sizeof(why), "%.*s", (int)(rl < 63 ? rl : 63), reason);
     if (t->kind == ST_MEDIA_SUB) {
-        ESP_LOGW(TAG, "media subscription %s refused: 0x%llx %s", m->subs[t->slot].track,
-                 (unsigned long long)code, why);
+        ESP_LOGW(TAG, "%s%s refused: 0x%llx %s", m->subs[t->slot].relay ? "subscription " RELAY_NS "/" : "media subscription ",
+                 m->subs[t->slot].track, (unsigned long long)code, why);
         m->subs[t->slot].stream = -1;
         m->subs[t->slot].retry_at_us = esp_timer_get_time() + MEDIA_RETRY_US;
     } else if (t->kind == ST_MEDIA_PUB) {
@@ -609,6 +647,30 @@ static void on_request_error(moq_client_t *m, track_t *t, rd_t *r)
     }
 }
 
+/* The relay's SETUP options: key-value pairs to the end, delta-coded
+ * types, an even type an integer, an odd one bytes with their length. Only
+ * the time is kept; a broken list keeps what came before the break. */
+static void read_setup_options(moq_client_t *m, rd_t *r)
+{
+    uint64_t type = 0;
+    while (r->pos < r->len && !r->bad) {
+        uint64_t delta = rv(r);
+        if (r->bad || delta > UINT64_MAX - type) return;
+        type += delta;
+        if (type % 2 == 0) {
+            uint64_t v = rv(r);
+            if (!r->bad && type == OPT_TIME) {
+                m->relay_time_ms = v;
+                m->has_time = true;
+            }
+        } else {
+            rb(r, rv(r));
+        }
+    }
+}
+
+static void drain_end(moq_client_t *m, const char *why);
+
 /* Complete control messages in a buffer; returns bytes used. */
 static size_t parse_messages(moq_client_t *m, track_t *t)
 {
@@ -623,6 +685,7 @@ static size_t parse_messages(moq_client_t *m, track_t *t)
         switch (kind) {
         case MSG_SETUP:
             if (t->kind == ST_PEER_CTRL && m->state == MOQ_STATE_SETUP_SENT) {
+                read_setup_options(m, &r);
                 set_state(m, MOQ_STATE_READY, "relay SETUP received");
                 send_subscribe_in(m);
             }
@@ -638,8 +701,8 @@ static size_t parse_messages(moq_client_t *m, track_t *t)
             uint64_t ul = rv(&r);
             const uint8_t *uri = rb(&r, ul);
             uint64_t timeout = rv(&r);
-            char u[128] = "";
-            if (uri) snprintf(u, sizeof(u), "%.*s", (int)(ul < 127 ? ul : 127), uri);
+            char u[256] = "";                          /* the relay network's URIs fit 255 bytes */
+            if (uri) snprintf(u, sizeof(u), "%.*s", (int)(ul < 255 ? ul : 255), uri);
             ESP_LOGW(TAG, "GOAWAY to \"%s\", %llu ms", u, (unsigned long long)timeout);
             if (m->cb.goaway) m->cb.goaway(m->cb.ctx, u, timeout);
             break;
@@ -649,11 +712,16 @@ static size_t parse_messages(moq_client_t *m, track_t *t)
                 media_sub_t *s = &m->subs[t->slot];
                 s->alias = rv(&r);
                 s->alias_known = !r.bad;
-                ESP_LOGI(TAG, "media %s: a publisher joined (alias %llu)", s->track,
-                         (unsigned long long)s->alias);
+                ESP_LOGI(TAG, "%s%s: %s (alias %llu)", s->relay ? RELAY_NS "/" : "media ", s->track,
+                         s->relay ? "the relay serves it" : "a publisher joined", (unsigned long long)s->alias);
+                m->release_due = true;
             } else if (t->kind == ST_REQ_IN) {
+                /* the desk before goes first: the application sees it leave */
+                if (m->draining) drain_end(m, "publisher left; another joined");
                 m->in_alias = rv(&r);
                 m->in_alias_known = !r.bad;
+                m->in_subgroups = 0;
+                m->release_due = true;
                 set_state(m, MOQ_STATE_PUBLISHER, "a publisher joined the incoming track");
             }
             break;
@@ -687,7 +755,23 @@ static size_t parse_messages(moq_client_t *m, track_t *t)
                 end_request(m, t);
                 return t->len;
             } else if (t->kind == ST_REQ_IN) {
-                /* the publisher ended: wait again (daphnis moqt-leg 4.2) */
+                /* The publisher ended: subscribe again at once, so the next
+                 * desk finds the track waiting (daphnis moqt-leg 4.2), but
+                 * take this desk's signals until the streams the relay
+                 * counts have come (drain_check). */
+                rv(&r);                                /* status */
+                uint64_t count = rv(&r);
+                if (!r.bad && m->in_alias_known) {
+                    m->draining = true;
+                    m->drain_alias = m->in_alias;
+                    m->drain_count = count;
+                    m->drain_got = m->in_subgroups;
+                    m->drain_until_us = esp_timer_get_time() + DRAIN_US;
+                    if (count > m->in_subgroups) {
+                        ESP_LOGW(TAG, "incoming track ended after %lu of its %llu streams; the rest waited for",
+                                 (unsigned long)m->in_subgroups, (unsigned long long)count);
+                    }
+                }
                 set_state(m, MOQ_STATE_READY, "publisher left; subscribing again");
                 end_request(m, t);
                 send_subscribe_in(m);
@@ -715,6 +799,107 @@ static size_t parse_messages(moq_client_t *m, track_t *t)
 
 static void keep_newest(moq_client_t *m, int sub, const track_t *begun);
 
+/* Our SUBSCRIBE for the incoming track waits for its SUBSCRIBE_OK. */
+static bool in_waiting(const moq_client_t *m)
+{
+    return m->state == MOQ_STATE_WAITING && m->in_stream >= 0 && !m->in_alias_known;
+}
+
+static int held_count(const moq_client_t *m)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_TRACKED; i++) n += m->tracks[i].used && m->tracks[i].held;
+    return n;
+}
+
+/* A subgroup's alias, once known: a media subscription's, the incoming
+ * track's, or the ended one's while its last streams come or are logged.
+ * False: no subscription names it (yet). */
+static bool subgroup_bind(moq_client_t *m, track_t *t)
+{
+    int sub = -1;
+    for (int i = 0; i < MOQ_MEDIA_MAX; i++) {
+        media_sub_t *s = &m->subs[i];
+        if (s->used && s->alias_known && s->alias == t->alias) {
+            sub = i;
+            if (s->part) t->part_sub = i;
+        }
+    }
+    if (sub >= 0) {
+        keep_newest(m, sub, t);
+        return true;
+    }
+    if (m->in_alias_known && t->alias == m->in_alias) {
+        m->in_subgroups++;
+        return true;
+    }
+    if (m->draining && t->alias == m->drain_alias) {
+        m->drain_got++;
+        return true;
+    }
+    return m->in_prev_until_us && t->alias == m->in_prev_alias && esp_timer_get_time() < m->in_prev_until_us;
+}
+
+/* The ended desk's last signals came, or DRAIN_US passed: the application
+ * learns it left, with the state the subscription is in now. */
+static void drain_end(moq_client_t *m, const char *why)
+{
+    if (!m->draining) return;
+    m->draining = false;
+    m->in_prev_alias = m->drain_alias;
+    m->in_prev_until_us = esp_timer_get_time() + PREV_WATCH_US;
+    if (m->cb.state) m->cb.state(m->cb.ctx, m->state, why);
+}
+
+static void drain_check(moq_client_t *m)
+{
+    if (!m->draining) return;
+    if (esp_timer_get_time() >= m->drain_until_us) {
+        ESP_LOGW(TAG, "incoming track: %llu of its %llu streams came in %lld s; the publisher counted gone",
+                 (unsigned long long)m->drain_got, (unsigned long long)m->drain_count, (long long)(DRAIN_US / 1000000));
+        drain_end(m, "publisher left; its last signals did not come");
+        return;
+    }
+    if (m->drain_got < m->drain_count) return;
+    for (int i = 0; i < MAX_TRACKED; i++) {
+        const track_t *t = &m->tracks[i];
+        if (t->used && t->kind == ST_SUBGROUP && t->header_done && !t->held && t->alias == m->drain_alias &&
+            !t->any_object) {
+            return;                                    /* counted, its signal not yet read */
+        }
+    }
+    drain_end(m, "publisher left; subscribing again");
+}
+
+static size_t parse_subgroup(moq_client_t *m, track_t *t, bool fin);
+
+/* Held subgroups, oldest first (the order the relay opened them): read
+ * those whose alias is known now, and those no SUBSCRIBE_OK can name any
+ * more as any stream of nobody's. */
+static void release_held(moq_client_t *m)
+{
+    bool first = true;
+    uint64_t after = 0;
+    for (;;) {
+        track_t *t = NULL;
+        for (int i = 0; i < MAX_TRACKED; i++) {
+            track_t *c = &m->tracks[i];
+            if (c->used && c->kind == ST_SUBGROUP && c->held && (first || c->id > after) && (!t || c->id < t->id)) t = c;
+        }
+        if (!t) return;
+        first = false;
+        after = t->id;
+        if (!subgroup_bind(m, t) && in_waiting(m)) continue;
+        t->held = false;
+        uint64_t id = t->id;
+        size_t used = parse_subgroup(m, t, t->fin);
+        if (!t->used || t->id != id) continue;
+        memmove(t->buf, t->buf + used, t->len - used);
+        t->len -= used;
+        if (t->fin) t->used = false;
+    }
+}
+
 /* Objects on a subgroup stream; returns bytes used. */
 static size_t parse_subgroup(moq_client_t *m, track_t *t, bool fin)
 {
@@ -731,17 +916,13 @@ static size_t parse_subgroup(moq_client_t *m, track_t *t, bool fin)
         t->has_props = kind & 0x01;
         t->header_done = true;
         t->part_sub = -1;
-        int sub = -1;
-        for (int i = 0; i < MOQ_MEDIA_MAX; i++) {
-            media_sub_t *s = &m->subs[i];
-            if (s->used && s->alias_known && s->alias == t->alias) {
-                sub = i;
-                if (s->part) t->part_sub = i;
-            }
-        }
-        if (sub >= 0) keep_newest(m, sub, t);
         pos = r.pos;
+        if (!subgroup_bind(m, t) && in_waiting(m) && held_count(m) < HELD_MAX) {
+            t->held = true;                            /* read once a SUBSCRIBE_OK names its alias */
+            return pos;
+        }
     }
+    if (t->held) return 0;
     while (pos < t->len) {
         if (t->obj_off < t->obj_total) {               /* rest of an object in pieces */
             size_t n = t->len - pos;
@@ -772,8 +953,13 @@ static size_t parse_subgroup(moq_client_t *m, track_t *t, bool fin)
         uint64_t object = t->any_object ? t->prev_object + delta + 1 : delta;
         t->any_object = true;
         t->prev_object = object;
-        if (payload && m->in_alias_known && t->alias == m->in_alias && m->cb.signal) {
+        bool in = (m->in_alias_known && t->alias == m->in_alias) || (m->draining && t->alias == m->drain_alias);
+        if (payload && in && m->cb.signal) {
             m->cb.signal(m->cb.ctx, t->group, payload, (size_t)len);
+        } else if (payload && m->in_prev_until_us && t->alias == m->in_prev_alias &&
+                   esp_timer_get_time() < m->in_prev_until_us) {
+            ESP_LOGW(TAG, "a signal came after its track ended, group %llu: \"%.*s\" (not taken)",
+                     (unsigned long long)t->group, (int)(len < 48 ? len : 48), (const char *)payload);
         }
         pos = o.pos;
     }
@@ -781,7 +967,7 @@ static size_t parse_subgroup(moq_client_t *m, track_t *t, bool fin)
     return pos;
 }
 
-void moq_on_stream_data(moq_client_t *m, uint64_t id, const uint8_t *d, size_t n, bool fin)
+static void on_stream_data(moq_client_t *m, uint64_t id, const uint8_t *d, size_t n, bool fin)
 {
     track_t *t = track_for(m, id, false, ST_NONE);
     if (!t) {
@@ -857,6 +1043,10 @@ void moq_on_stream_data(moq_client_t *m, uint64_t id, const uint8_t *d, size_t n
         t->used = false;                               /* FETCH_OK came; data goes on */
         return;
     }
+    if (fin && t->held) {
+        t->fin = true;                                 /* kept until read or dropped */
+        return;
+    }
     if (fin) {
         if (t->kind == ST_REQ_IN && (int64_t)t->id == m->in_stream &&
             m->state != MOQ_STATE_FAILED) {
@@ -882,6 +1072,16 @@ void moq_on_stream_data(moq_client_t *m, uint64_t id, const uint8_t *d, size_t n
             t->kind == ST_MEDIA_PUB) end_request(m, t);
         else t->used = false;
     }
+}
+
+void moq_on_stream_data(moq_client_t *m, uint64_t id, const uint8_t *d, size_t n, bool fin)
+{
+    on_stream_data(m, id, d, n, fin);
+    if (m->release_due) {
+        m->release_due = false;
+        release_held(m);
+    }
+    drain_check(m);
 }
 
 /* --- public ------------------------------------------------------------ */
@@ -954,12 +1154,19 @@ moq_state_t moq_state(const moq_client_t *m)
     return m->state;
 }
 
+bool moq_relay_time(const moq_client_t *m, uint64_t *unix_ms)
+{
+    if (!m->has_time) return false;
+    *unix_ms = m->relay_time_ms;
+    return true;
+}
+
 /* --- media ------------------------------------------------------------- */
 
 static void media_sub_open(moq_client_t *m, int i)
 {
     media_sub_t *s = &m->subs[i];
-    int64_t id = send_subscribe(m, s->track);
+    int64_t id = send_subscribe(m, s->track, s->relay);
     track_t *t = id >= 0 ? track_for(m, (uint64_t)id, true, ST_MEDIA_SUB) : NULL;
     if (!t) {
         if (slot_log_due(m)) ESP_LOGW(TAG, "media %s: no %s free for the SUBSCRIBE; again in 1 s", s->track,
@@ -971,15 +1178,18 @@ static void media_sub_open(moq_client_t *m, int i)
     t->slot = i;
     s->stream = id;
     s->alias_known = false;
+    s->asked = true;
 }
 
 /* Renews media subscriptions the relay ended; called from moq_media_* and
- * on every datagram, so a renewal waits at most until the next call. */
+ * on every datagram, so a renewal waits at most until the next call. A
+ * `.relay` track is asked once: refused or ended, it stays so. */
 static void media_tick(moq_client_t *m)
 {
     if (m->state < MOQ_STATE_READY || m->state == MOQ_STATE_FAILED) return;
     for (int i = 0; i < MOQ_MEDIA_MAX; i++) {
         if (m->subs[i].used && m->subs[i].wanted && m->subs[i].stream < 0 &&
+            !(m->subs[i].relay && m->subs[i].asked) &&
             esp_timer_get_time() >= m->subs[i].retry_at_us) {
             media_sub_open(m, i);
         }
@@ -992,7 +1202,9 @@ static bool track_orphan(const moq_client_t *m, const track_t *t)
     switch (t->kind) {
     case ST_SUBGROUP:
         if (!t->header_done) return false;             /* DEAD_US decides */
+        if (t->held && in_waiting(m)) return false;    /* DEAD_US decides */
         if (m->in_alias_known && t->alias == m->in_alias) return false;
+        if (m->draining && t->alias == m->drain_alias) return false;
         for (int i = 0; i < MOQ_MEDIA_MAX; i++) {
             const media_sub_t *s = &m->subs[i];
             if (s->used && s->alias_known && s->alias == t->alias) return false;
@@ -1040,7 +1252,7 @@ static void clean_up(moq_client_t *m)
          * incoming track mid-call (chaos `delay`). Such a subgroup goes
          * only once its track is gone (orphan); by time only one whose header
          * never came. */
-        bool dead = ((t->kind == ST_SUBGROUP && !t->header_done) || t->kind == ST_IGNORE ||
+        bool dead = ((t->kind == ST_SUBGROUP && (!t->header_done || t->held)) || t->kind == ST_IGNORE ||
                      t->kind == ST_PEER_REQ) && quiet >= DEAD_US;
         if (!dead && !(quiet >= GRACE_US && track_orphan(m, t))) continue;
         if (t->kind == ST_SUBGROUP) sub++;
@@ -1058,6 +1270,7 @@ void moq_tick(moq_client_t *m)
     if (m->in_retry && m->state == MOQ_STATE_READY) send_subscribe_in(m);
     media_tick(m);
     clean_up(m);
+    drain_check(m);
 }
 
 void moq_slots(const moq_client_t *m, moq_slots_t *out)
@@ -1084,6 +1297,30 @@ int moq_media_subscribe_parts(moq_client_t *m, const char *track, moq_media_part
     int i = moq_media_subscribe(m, track, NULL, ctx);
     if (i >= 0) m->subs[i].part = fn;
     return i;
+}
+
+int moq_relay_subscribe(moq_client_t *m, const char *track, moq_media_part_fn fn, void *ctx)
+{
+    for (int i = 0; i < MOQ_MEDIA_MAX; i++) {
+        media_sub_t *s = &m->subs[i];
+        if (s->used) continue;
+        memset(s, 0, sizeof(*s));
+        s->used = s->wanted = s->relay = true;
+        snprintf(s->track, sizeof(s->track), "%s", track);
+        s->stream = -1;
+        s->part = fn;
+        s->ctx = ctx;
+        media_tick(m);
+        return i;
+    }
+    return -1;
+}
+
+bool moq_relay_subscribed(const moq_client_t *m, int sub)
+{
+    if (sub < 0 || sub >= MOQ_MEDIA_MAX) return false;
+    const media_sub_t *s = &m->subs[sub];
+    return s->used && s->relay && s->stream >= 0 && s->alias_known;
 }
 
 void moq_media_keep_newest(moq_client_t *m, int sub, int n)

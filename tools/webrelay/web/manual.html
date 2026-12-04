@@ -337,10 +337,13 @@ python -m serial.tools.miniterm --eol LF --echo /dev/cu.usbmodemXXXX 115200</pre
     <ul>
       <li>Ethernet with DHCP (IPv4) and SLAAC (IPv6). The relay is reached over IPv6 first when the doorbell has a
           usable IPv6 address, else over IPv4; an IPv4 session moves to IPv6 when it becomes usable and no call runs.</li>
-      <li>Networks with IPv6 only are supported: time, enrollment and the relay all work over IPv6; DNS servers
+      <li>Networks with IPv6 only are supported: enrollment and the relay both work over IPv6; DNS servers
           come from the router's advertisements.</li>
-      <li>The clock is set by SNTP before anything connects: the local time server by IPv4 and by IPv6, then
-          <code>2.pool.ntp.org</code>. Certificates and the relay need the right time.</li>
+      <li>The clock comes from the relay: it says its time when the doorbell connects, so no time server is
+          needed and the doorbell connects at once. Until two servers have agreed on a time, the doorbell checks
+          a server's certificate only for its end, against the last agreed time it saved (or its firmware's build
+          time). A relay that refuses the doorbell's certificate (for example one that ran out while it was off)
+          makes it enroll again with its birth certificate.</li>
       <li>QUIC packets are at most 1232 bytes, so the doorbell works through tunnels and PPPoE.</li>
       <li><b>Local relay</b> (a relay on the site's gateway, below the core relay): the doorbell finds it by itself.
           It asks by multicast on its network (239.255.73.83 and <code>ff02::8073:7273</code>, udp 17373) when its
@@ -425,7 +428,7 @@ python -m serial.tools.miniterm --eol LF --echo /dev/cu.usbmodemXXXX 115200</pre
       <tr><td>udp 17443</td><td>daphnis relay (doorbells, firmware service)</td></tr>
       <tr><td>tcp 443, udp 443</td><td>desk page and its WebTransport connection (also tcp 8443)</td></tr>
       <tr><td>udp 17002</td><td>enrollment door (QUIC, birth certificates only)</td></tr>
-      <tr><td>udp 123</td><td>time (SNTP), IPv4 and IPv6</td></tr>
+      <tr><td>udp 123</td><td>time (SNTP), for doorbells with older firmware only</td></tr>
     </table>
     <p>Relay rules: desks may reach and hear the doorbells; the firmware service may announce
        <code>fw/**</code> and reach the doorbells; doorbells may fetch <code>fw/**</code>. The relay keeps fetched
@@ -484,7 +487,7 @@ tools/server/fw-send.sh p4-eth 2.7.8 &lt;serial&gt; --as p4-eth-display
     <table>
       <tr><th>Symptom</th><th>Look at</th></tr>
       <tr><td>doorbell offline</td><td>power, Ethernet link LED; serial log: <code>LINK</code>, <code>IPv4</code>/<code>IPv6</code>, <code>TIME</code>, <code>MOQT</code> lines</td></tr>
-      <tr><td>“TIME waiting for SNTP”</td><td>the time server is unreachable; on IPv6-only networks the router must announce DNS servers</td></tr>
+      <tr><td>“TIME waiting for a relay”</td><td>no relay reached yet, or its clock is not synchronised (it then says no time); see the <code>MOQT</code> lines</td></tr>
       <tr><td>enrollment fails</td><td>udp 17002 reachable? birth certificate written? (<code>identity:</code> lines)</td></tr>
       <tr><td>renewal fails</td><td><code>identity: renewal</code> lines on the doorbell; the issuer's log (<code>renewed ... through</code>, or why it refused)</td></tr>
       <tr><td>a cable flash seems to have no effect</td><td>after updates the doorbell may start from the other slot: flash with <code>idf.py flash</code> (all parts), not <code>app-flash</code>, or deliver the build as an update</td></tr>

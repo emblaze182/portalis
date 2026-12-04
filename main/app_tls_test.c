@@ -108,6 +108,8 @@ __attribute__((unused)) static int run_handshake(uint16_t port, const tls13_tick
         return -1;
     }
 
+    bool cfg_floor;
+    int64_t cfg_now = net_time_check_ms(&cfg_floor);
     tls13_config_t cfg = {
         .server_name = SERVER_NAME,
         .server_cn = SERVER_CN,
@@ -116,7 +118,8 @@ __attribute__((unused)) static int run_handshake(uint16_t port, const tls13_tick
         .cert_der = s_cert, .cert_len = s_cert_len,
         .key = s_key,
         .transport_params = tp, .transport_params_len = sizeof(tp),
-        .now_ms = net_time_now_ms(),
+        .now_ms = cfg_now,
+        .now_is_floor = cfg_floor,
         .resume = resume,
         .cb = { .secret = on_secret, .ticket = on_ticket, .ctx = r },
     };

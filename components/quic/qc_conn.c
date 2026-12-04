@@ -239,6 +239,7 @@ struct qc_conn {
     uint64_t close_error;
     char close_reason[64];
     bool closed_by_peer;
+    bool close_app;              /* the peer closed with an application error (0x1d) */
 
     uint64_t idle_timeout_us;
     uint64_t last_rx_us, last_tx_us;
@@ -1101,6 +1102,7 @@ static int process_frames(qc_conn_t *c, int s, const uint8_t *payload, size_t le
             const uint8_t *d = get_b(&r, l);
             char reason[64] = "";
             if (d) snprintf(reason, sizeof(reason), "%.*s", (int)(l < 63 ? l : 63), d);
+            if (!c->closed) c->close_app = type == 0x1d;
             conn_close(c, err, reason, true);
             return 0;
         }
@@ -1761,6 +1763,10 @@ qc_conn_t *qc_conn_new(const qc_config_t *cfg, uint64_t now)
     if (!c) return NULL;
     c->cfg = *cfg;
     esp_fill_random(c->odcid, CID_LEN);
+    /* A server of several cores on one port delivers a new connection's
+     * packets by this byte, modulo its number of cores (the relay
+     * network's steering); a core below that number is named as it is. */
+    if (cfg->to_core) c->odcid[0] = cfg->core;
     esp_fill_random(c->scid, CID_LEN);
     memcpy(c->dcid, c->odcid, CID_LEN);
     c->dcid_len = CID_LEN;
@@ -1794,12 +1800,14 @@ qc_conn_t *qc_conn_new(const qc_config_t *cfg, uint64_t now)
         .server_name = cfg->server_name,
         .server_cn = cfg->server_cn,
         .server_old_name = cfg->server_old_name,
+        .server_cn_suffix = cfg->server_cn_suffix,
         .alpn = cfg->alpn,
         .ca_der = cfg->ca_der, .ca_len = cfg->ca_len,
         .cert_der = cfg->cert_der, .cert_len = cfg->cert_len,
         .key = cfg->key,
         .transport_params = c->tp, .transport_params_len = c->tp_len,
         .now_ms = cfg->wall_clock_ms,
+        .now_is_floor = cfg->wall_clock_is_floor,
         .resume = cfg->resume,
         .cb = { .secret = on_tls_secret, .ticket = on_tls_ticket, .ctx = c },
     };
@@ -1837,7 +1845,14 @@ const char *qc_close_reason(const qc_conn_t *c, bool *by_peer)
     return c->closed ? c->close_reason : NULL;
 }
 bool qc_is_closed(const qc_conn_t *c) { return c->closed && !c->close_pending; }
+
+uint64_t qc_close_error(const qc_conn_t *c, bool *app)
+{
+    if (app) *app = c->close_app;
+    return c->closed ? c->close_error : 0;
+}
 bool qc_is_resumed(const qc_conn_t *c) { return c->tls && tls13_client_resumed(c->tls); }
+const char *qc_peer_name(const qc_conn_t *c) { return c->tls && c->tls_done ? tls13_client_peer_cn(c->tls) : NULL; }
 
 void qc_close(qc_conn_t *c, uint64_t error, const char *reason)
 {

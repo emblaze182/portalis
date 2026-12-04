@@ -115,9 +115,9 @@ def tick(n=1): return rec(2, bytes([n]))
 def act(n, extra=b""): return rec(3, bytes([n]) + extra)
 
 
-def moq_session():
+def moq_session(setup=b""):
     s = b""
-    s += stream(3, msg(0x2F00, b""))                          # the relay's SETUP
+    s += stream(3, msg(0x2F00, setup))                        # the relay's SETUP
     s += stream(4, msg(0x04, mv(9)))                          # SUBSCRIBE_OK for the incoming signals
     s += tick(11)                                             # media subscriptions go out
     s += stream(8, msg(0x04, mv(10)))                         # voice: alias 10
@@ -139,6 +139,50 @@ def moq_session():
     s += stream(3, msg(0x10, mstr(b"moqt://other") + mv(1000)))   # GOAWAY
     s += stream(12, msg(0x05, mv(4) + mv(0) + mstr(b"gone")))     # REQUEST_ERROR
     s += stream(4, msg(0x0B, mv(2) + mv(0) + mstr(b"done")))      # PUBLISH_DONE
+    s += tick(20)
+    return s
+
+
+def moq_slow_desk():
+    """A desk's signals on a slow line: one before SUBSCRIBE_OK, the last after
+    the PUBLISH_DONE that counts it; the next desk's early too; then a desk
+    whose counted streams never come."""
+    s = b""
+    s += stream(3, msg(0x2F00, b""))
+    s += stream(7, b"\x30" + mv(9) + mv(0) + mv(0) + mstr(b"ringing 1a2b3c4d"), True)   # held
+    s += stream(4, msg(0x04, mv(9)))                          # SUBSCRIBE_OK: the held one read
+    s += stream(11, b"\x30" + mv(9) + mv(1) + mv(0) + mstr(b"answer 1a2b3c4d"), True)
+    s += stream(4, msg(0x0B, mv(2) + mv(3) + mstr(b"done")), True)   # 3 streams counted, 2 here
+    s += stream(15, b"\x30" + mv(9) + mv(2))                  # the third: its header,
+    s += stream(15, mv(0) + mstr(b"end 1a2b3c4d"), True)      # then its signal; the desk leaves
+    s += stream(19, b"\x30" + mv(14) + mv(0) + mv(0) + mstr(b"ringing 5e6f7a8b"), True)  # the next desk's, held
+    s += stream(8, msg(0x04, mv(14)))                         # its SUBSCRIBE_OK (request 8)
+    s += stream(8, msg(0x0B, mv(2) + mv(9) + mstr(b"done")), True)   # 9 counted, 1 here
+    s += tick(25)                                             # 2.5 s: counted gone
+    s += stream(23, b"\x30" + mv(14) + mv(1) + mv(0) + mstr(b"end 5e6f7a8b"), True)    # logged, not taken
+    s += tick(120)
+    return s
+
+
+def moq_directors(refused=False):
+    """A core relay's `.relay/directors`: the list, then none left; or refused."""
+    s = b""
+    s += stream(3, msg(0x2F00, b""))
+    s += stream(4, msg(0x04, mv(9)))
+    s += tick(11)                                             # voice 8, pictures 12
+    s += act(9)                                               # .relay/directors, request 16
+    if refused:
+        s += stream(16, msg(0x05, mv(0x10) + mv(0) + mstr(b"no directors known")))
+        s += tick(20) + act(9)                                # not asked again by itself; asked anew
+        return s
+    s += stream(16, msg(0x04, mv(12)))                        # SUBSCRIBE_OK, alias 12
+    lst = (b'{"directors":[{"address":"203.0.113.2:17443","address6":"[2001:db8::2]:17443",'
+           b'"name":"d1.director.relay-net"}]}')
+    s += stream(19, b"\x30" + mv(12) + mv(0) + mv(0) + mstr(lst), True)      # group 0: the list whole
+    s += stream(23, b"\x30" + mv(12) + mv(1) + mv(0) + mv(len(lst)) + lst[:50])  # group 1: in two pieces
+    s += stream(23, lst[50:], True)
+    s += stream(27, b"\x30" + mv(12) + mv(2) + mv(0) + mstr(b'{"directors":[]}'), True)  # none left
+    s += stream(16, msg(0x0B, mv(2) + mv(0) + mstr(b"done")))     # PUBLISH_DONE: not asked again
     s += tick(20)
     return s
 
@@ -193,6 +237,25 @@ def main():
     save("quic", "session-close", quic_session(cert, False, True))
     save("moq", "session", moq_session())
     save("moq", "session-move", b"\x80" + moq_session()[1:])
+    save("moq", "slow-desk", moq_slow_desk())
+    save("moq", "directors", moq_directors())
+    save("moq", "directors-refused", moq_directors(refused=True))
+    # SETUP options, delta-coded types: implementation (bytes), cores, time.
+    save("moq", "session-time", moq_session(mv(0x07) + mstr(b"daphnis") + mv(0x3F0C - 0x07) + mv(4) +
+                                            mv(2) + mv(1764590400123)))
+    answer = (b'{"version":1,"valid_for":3600,'
+              b'"first":{"address":"203.0.113.10:17443","address6":"[2001:db8::a]:17443",'
+              b'"name":"c1.core-relay.relay-net","core":2},'
+              b'"second":{"address":"203.0.113.11:17443","name":"c2.core-relay.relay-net"},'
+              b'"failover":[{"address6":"[2001:db8::c]:17443","name":"k1.relay.relay-net"}],'
+              b'"enroll":{"address":"198.51.100.50:17443","name":"e1.enroll.relay-net"},'
+              b'"directors":[{"address":"203.0.113.2:17443","name":"d1.director.relay-net"}],'
+              b'"time":1764590400123}')
+    save("director", "answer", answer)
+    save("director", "goaway", b"moqt://[2001:db8::2]:17443?n=c2.core-relay.relay-net&c=3")
+    save("director", "goaway-v4", b"moqt://203.0.113.5:17444?x=1&n=bad&n=k1.relay.relay-net")
+    save("director", "list", b'{"directors":[{"address":"203.0.113.2:17443","address6":"[2001:db8::2]:17443",'
+                             b'"name":"d1.director.relay-net"}]}')
 
 
 main()

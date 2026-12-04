@@ -20,28 +20,6 @@ menu "Doorbell network"
         int "Ethernet PHY address"
         default 1
 
-    config NET_SNTP_SERVER_LOCAL
-        string "Local SNTP server, asked first (empty = none)"
-        default ""
-        help
-            A time server on the local network, such as the one in
-            tools/docker, by IP address. Set it in sdkconfig.defaults.local.
-
-    config NET_SNTP_SERVER_LOCAL_V6
-        string "Local SNTP server, IPv6 address (empty = none)"
-        default ""
-        help
-            The same time server by its IPv6 address, for a network with
-            IPv6 only. Asked first while the doorbell has no IPv4 address.
-
-    config NET_SNTP_SERVER
-        string "Public SNTP server (after the local ones)"
-        default "2.pool.ntp.org"
-        help
-            By name. Without an IPv4 address its IPv6 address is looked up
-            (DNS servers from the router's advertisements), so the name
-            must have one: of pool.ntp.org's names only 2.pool.ntp.org does.
-
     config NET_TEST_NO_IPV4
         bool "Test: no IPv4 (no DHCPv4), as on a network with IPv6 only"
         default n

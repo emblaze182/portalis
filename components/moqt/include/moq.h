@@ -74,6 +74,10 @@ int moq_send_signal(moq_client_t *m, const uint8_t *data, size_t len);
 
 moq_state_t moq_state(const moq_client_t *m);
 
+/* The relay's clock as its SETUP said it (Unix ms, daphnis TIME_OPTION),
+ * once READY; false if it said none (its clock not synchronised). */
+bool moq_relay_time(const moq_client_t *m, uint64_t *unix_ms);
+
 /* The next group of the outgoing signal track; a move carries it over, so
  * the moved track's groups keep rising. */
 uint64_t moq_out_group(const moq_client_t *m);
@@ -111,6 +115,15 @@ void moq_media_keep_newest(moq_client_t *m, int sub, int n);
 /* Subgroups stopped so far for a newer one (moq_media_keep_newest). */
 uint32_t moq_media_stopped(const moq_client_t *m, int sub);
 void moq_media_unsubscribe(moq_client_t *m, int sub);
+
+/* SUBSCRIBE `.relay/<track>`: a track the relay serves itself (daphnis:
+ * `directors` at a core relay). No rendezvous; its objects come in pieces
+ * as with moq_media_subscribe_parts. Asked once: if the relay refuses or
+ * ends it, it is not asked again in this session. Ends with
+ * moq_media_unsubscribe. Returns a slot, or -1. */
+int moq_relay_subscribe(moq_client_t *m, const char *track, moq_media_part_fn fn, void *ctx);
+/* The relay took it (SUBSCRIBE_OK) and it runs. */
+bool moq_relay_subscribed(const moq_client_t *m, int sub);
 
 /* PUBLISH of `<device>/<track>` with this alias. Returns a slot, or -1.
  * Check moq_media_state(); a refused publication may be tried again with

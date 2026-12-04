@@ -36,9 +36,11 @@
 #include "app_settings.h"
 #include "app_status.h"
 #include "app_test.h"
+#include "app_director.h"
 #include "app_discovery.h"
 #include "app_ui.h"
 #include "app_leds.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -82,11 +84,21 @@ typedef struct {
     uint8_t key[32], cert[1024]; /* its credentials, for the handshake */
     char addr[48], host[96];
     uint16_t port;
+    char addr6[48];              /* the relay's IPv6 address, for a move once usable; "" = none */
+    uint16_t port6;
+    int core;                    /* the core it was asked to start on, -1 = any */
     int64_t start_us, connected_us, last_signal_us;
     uint32_t signals_in, signals_out, out_refused, alive;
     bool goaway;
+    bool goaway_other;           /* its GOAWAY names another relay server: goaway_to */
+    dir_place_t goaway_to;
+    bool has_relay_time;         /* the relay's SETUP said its time */
+    uint64_t relay_time_ms;      /* its time then, Unix ms */
     bool v6;                     /* this session runs over IPv6 */
     bool local;                  /* at a local relay found on the network */
+    bool fixed;                  /* at the configured core relay (no local relay, no director) */
+    int dir_sub;                 /* `.relay/directors` there, -1 when none */
+    bool dir_asked;
     bool cut_off;                /* REACH: the relay does not reach the core */
     int64_t cut_off_at_us;       /* when the relay was cut off */
     bool link_lost;              /* ended because the network link went down */
@@ -201,10 +213,24 @@ static void on_reach(void *ctx, bool core, uint64_t cut_off_ms)
     show(s);
 }
 
+/* The relay's SETUP: its time sets the clock (net_time.h), for every
+ * session, a move's too. */
+static void take_relay_time(sess_t *s)
+{
+    uint64_t t;
+    if (!s->moq || !moq_relay_time(s->moq, &t)) return;
+    qc_stats_t st = { 0 };
+    if (s->drv) qc_get_stats(qc_drv_conn(s->drv), &st);
+    s->has_relay_time = true;
+    s->relay_time_ms = t;
+    net_time_offer(s->host, (int64_t)t, st.srtt_us);
+}
+
 static void on_state(void *ctx, moq_state_t st, const char *detail)
 {
     sess_t *s = ctx;
     bool here = st == MOQ_STATE_PUBLISHER;
+    if (st == MOQ_STATE_READY) take_relay_time(s);
     if (s != s_main) {                                 /* a session that comes or goes in a move */
         s->desk_here = here;
         snprintf(s->state, sizeof(s->state), "%s", state_name(st));
@@ -289,11 +315,23 @@ static void on_publish_result(void *ctx, bool accepted, uint64_t code, const cha
     }
 }
 
+/* GOAWAY: an empty URI (or one that does not read) moves to the same
+ * relay with MOVE_OPTION; one naming another relay server moves there,
+ * make before break, and the doorbell closes the old session itself once
+ * the new one is registered (the relay network's form, dir_answer.h). */
 static void on_goaway(void *ctx, const char *uri, uint64_t timeout)
 {
     sess_t *s = ctx;
     s->goaway = true;
-    ESP_LOGI(TAG, "GOAWAY%s%s, %llu ms", uri && uri[0] ? " to " : "", uri ? uri : "", (unsigned long long)timeout);
+    s->goaway_other = false;
+    dir_place_t p;
+    dir_goaway_t k = dir_parse_goaway(uri, CONFIG_APP_NETWORK, &p);
+    if (k == DIR_GOAWAY_RELAY && strcmp(p.name, s->host) != 0) {
+        s->goaway_to = p;
+        s->goaway_other = true;
+    }
+    ESP_LOGI(TAG, "GOAWAY%s%s, %llu ms: %s", uri && uri[0] ? " to " : "", uri ? uri : "", (unsigned long long)timeout,
+             s->goaway_other ? "another relay" : k == DIR_GOAWAY_UNREAD ? "not readable, the same relay" : "the same relay");
 }
 
 static volatile bool s_test_move;
@@ -770,6 +808,64 @@ static void renew_tick(sess_t *s, bool registered, int64_t now)
     }
 }
 
+/* --- the directors from a core relay -----------------
+ *
+ * At a core relay reached from the configured addresses (no local relay,
+ * no director answered): a subscription to `.relay/directors`, which the
+ * relay serves itself. Each object is the whole list, in the form of a
+ * director's answer; it replaces the saved list unless it is empty
+ * (app_director). Refused ("no directors known"), it is asked again at
+ * the next connect. */
+
+#define DIR_LIST_MAX 8192
+
+static char *s_dir_buf;                /* the object being taken, PSRAM */
+static size_t s_dir_total, s_dir_have;
+static uint64_t s_dir_group;
+static const sess_t *s_dir_from;
+
+static void dir_drop(const sess_t *s)
+{
+    if (s_dir_from != s) return;
+    free(s_dir_buf);
+    s_dir_buf = NULL;
+    s_dir_from = NULL;
+}
+
+static void on_directors(void *ctx, uint64_t group, size_t total, size_t off, const uint8_t *d, size_t n)
+{
+    if (off == 0) {                    /* a newer list: an older one not yet whole is dropped */
+        free(s_dir_buf);
+        s_dir_buf = NULL;
+        s_dir_from = ctx;
+        s_dir_group = group;
+        s_dir_total = total;
+        s_dir_have = 0;
+        if (total > DIR_LIST_MAX) {
+            ESP_LOGW(TAG, "directors from the relay: %u bytes, more than %d; not taken", (unsigned)total, DIR_LIST_MAX);
+            return;
+        }
+        s_dir_buf = heap_caps_malloc(total, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+    if (!s_dir_buf || ctx != s_dir_from || group != s_dir_group || total != s_dir_total ||
+        off != s_dir_have || n > total - off) return;
+    memcpy(s_dir_buf + off, d, n);
+    s_dir_have += n;
+    if (s_dir_have < total) return;
+    ESP_LOGI(TAG, "directors from the relay: group %llu, %u bytes", (unsigned long long)group, (unsigned)total);
+    app_director_take_list(s_dir_buf, total);
+    dir_drop(ctx);
+}
+
+static void dir_tick(sess_t *s, bool registered)
+{
+    if (!registered || !s->fixed || s->dir_asked) return;
+    s->dir_asked = true;
+    s->dir_sub = moq_relay_subscribe(s->moq, "directors", on_directors, s);
+    if (s->dir_sub < 0) ESP_LOGW(TAG, "directors: no subscription slot free; asked again at the next connect");
+    else ESP_LOGI(TAG, "at the configured core relay: asking it for the directors");
+}
+
 /* --- QUIC callbacks ---------------------------------------------------- */
 
 static void on_stream(void *ctx, uint64_t id, const uint8_t *d, size_t n, bool fin)
@@ -790,9 +886,15 @@ static int64_t s_v6_rest_until_us, s_v6_rest_us = V6_REST_START_US;
 
 /* IPv6 is worth a try: the relay has an IPv6 address, the doorbell a
  * global one, and IPv6 is not resting after a failed try. */
-static bool v6_usable(const app_moqt_identity_t *id, int64_t now)
+static bool v4_usable(void)
 {
-    const char *a = id->relay_addr6;
+    net_if_status_t st;
+    net_if_get_status(&st);
+    return st.ip4.addr != 0;
+}
+
+static bool v6_usable(const char *a, int64_t now)
+{
     if (!a || !a[0] || now < s_v6_rest_until_us) return false;
     /* A relay at a unique local address (fc00::/7) is on the LAN: our own
      * unique local address reaches it (local IPv6 test). */
@@ -804,13 +906,56 @@ static bool tick(qc_conn_t *c, void *ctx);
 
 /* --- connect count ----------------------------------------------------- */
 
+/* A relay refused our count as ahead of its clock: the next count starts
+ * at its time + 590 s, below the last one (the one exception to "at least
+ * the last count plus one", agreed with the relay network). 0: none. */
+#define COUNT_AHEAD_REASON "connect count ahead of the clock"
+#define COUNT_RESTART_MS   590000
+static uint64_t s_count_restart;
+
+/* A session that ended: was its count refused as ahead of the relay's clock? */
+static void check_count_refused(sess_t *s, const char *reason, bool by_peer)
+{
+    if (!by_peer || !reason || strcmp(reason, COUNT_AHEAD_REASON) != 0) return;
+    if (!s->has_relay_time) {
+        ESP_LOGW(TAG, "count %llu refused as ahead of the relay's clock, which did not say its time",
+                 (unsigned long long)s->count);
+        return;
+    }
+    s_count_restart = s->relay_time_ms + COUNT_RESTART_MS;
+    ESP_LOGW(TAG, "count %llu refused as ahead of the relay's clock; the next starts at %llu",
+             (unsigned long long)s->count, (unsigned long long)s_count_restart);
+}
+
+/* A session the relay closed because of our certificate: its TLS alert in
+ * the handshake (bad, revoked, ended, unknown, from an unknown issuer, or
+ * none), or after a resumed handshake its MoQT refusal. Then the doorbell
+ * enrolls again (app_identity_refused): with no time of its own it cannot
+ * see that its certificate ran out while it was off. */
+static void check_cert_refused(sess_t *s, qc_conn_t *c)
+{
+    bool by_peer, app;
+    const char *why = qc_close_reason(c, &by_peer);
+    uint64_t e = qc_close_error(c, &app);
+    if (!by_peer) return;
+    static const uint8_t alerts[] = { 42, 44, 45, 46, 48, 116 };
+    bool refused = false;
+    for (size_t i = 0; !app && i < sizeof(alerts); i++) refused |= e == 0x100 + alerts[i];
+    if (app && why && (!strcmp(why, "no certificate") || !strcmp(why, "certificate expired"))) refused = true;
+    if (!refused) return;
+    char what[200];
+    snprintf(what, sizeof(what), "%.96s 0x%llx %.64s", s->host, (unsigned long long)e, why ? why : "");
+    app_identity_refused(what);
+}
+
 static uint64_t next_connect_count(void)
 {
     nvs_handle_t h;
     uint64_t last = 0, now = (uint64_t)net_time_now_ms();
     if (nvs_open("doorbell", NVS_READWRITE, &h) == ESP_OK) {
         nvs_get_u64(h, "connc", &last);
-        uint64_t next = now > last ? now : last + 1;
+        uint64_t next = s_count_restart ? s_count_restart : now > last ? now : last + 1;
+        s_count_restart = 0;
         nvs_set_u64(h, "connc", next);
         nvs_commit(h);
         nvs_close(h);
@@ -830,10 +975,30 @@ static sess_t *free_slot(void)
     return NULL;
 }
 
-/* Prepares a session and opens its connection to `addr`, named `host`. */
-static bool sess_open(sess_t *s, const app_moqt_identity_t *id, const char *addr, const char *host,
-                      uint16_t port, bool v6, bool local, role_t role)
+/* Where a session goes: an address now, the relay's IPv6 address for a
+ * move later, its certificate's name, and the core to start on. */
+typedef struct {
+    const char *addr, *addr6, *host;
+    uint16_t port, port6;
+    bool v6, local;
+    bool fixed;                  /* the configured core relay */
+    int core;                    /* -1: any */
+    int64_t handshake_limit_us;  /* 0: by the address family */
+} target_t;
+
+/* The target of a session that runs, for a new session at the same relay. */
+static target_t same_relay(const sess_t *s)
 {
+    return (target_t){ .addr = s->addr, .port = s->port, .addr6 = s->addr6, .port6 = s->port6,
+                       .host = s->host, .v6 = s->v6, .local = s->local, .fixed = s->fixed, .core = s->core };
+}
+
+/* Prepares a session and opens its connection to the target. */
+static bool sess_open(sess_t *s, const app_moqt_identity_t *id, const target_t *t, role_t role)
+{
+    const char *addr = t->addr, *host = t->host;
+    uint16_t port = t->port;
+    bool v6 = t->v6, local = t->local;
     memset(s, 0, sizeof(*s));
     s->id = id;
     s->role = role;
@@ -842,18 +1007,26 @@ static bool sess_open(sess_t *s, const app_moqt_identity_t *id, const char *addr
     s->video_pub = -1;
     s->video_stream = -1;
     s->cert_sub = s->cert_pub = -1;
+    s->dir_sub = -1;
+    s->fixed = t->fixed;
     s->video_rate = RATE_START;
     s->count = next_connect_count();
     s->tag = s->count;
     s->v6 = v6;
     s->local = local;
-    s->handshake_limit_us = v6 || local ? V6_HANDSHAKE_US : HANDSHAKE_LIMIT_US;
+    s->handshake_limit_us = t->handshake_limit_us ? t->handshake_limit_us :
+                            v6 || local ? V6_HANDSHAKE_US : HANDSHAKE_LIMIT_US;
+    snprintf(s->addr6, sizeof(s->addr6), "%s", t->addr6 ? t->addr6 : "");
+    s->port6 = t->port6;
+    s->core = t->core;
     s->v6_check_us = esp_timer_get_time() + V6_CHECK_US;
     snprintf(s->addr, sizeof(s->addr), "%s", addr);
     snprintf(s->host, sizeof(s->host), "%s", host);
     s->port = port;
     snprintf(s->state, sizeof(s->state), "connecting");
     size_t cert_len = app_identity_get(s->key, s->cert, sizeof(s->cert));
+    bool floor_only;
+    int64_t check_ms = net_time_check_ms(&floor_only);
     s->cfgs = (qc_driver_config_t){
         .qc = {
             .server_name = s->host,           /* local: <name>.relay.<network>, from our issuer too */
@@ -865,8 +1038,11 @@ static bool sess_open(sess_t *s, const app_moqt_identity_t *id, const char *addr
             .key = s->key,
             .idle_timeout_ms = 30000,
             .keep_alive_ms = 5000,                 /* only our packets keep NAT open */
-            .wall_clock_ms = net_time_now_ms(),
+            .wall_clock_ms = check_ms,
+            .wall_clock_is_floor = floor_only,     /* no agreed time yet: certificate ends only */
             .max_packet = CONFIG_APP_MAX_PACKET,   /* both ways, IPv4 and IPv6 */
+            .to_core = t->core >= 0,               /* a director named the core */
+            .core = t->core >= 0 ? (uint8_t)t->core : 0,
             .cb = { .stream_data = on_stream, .datagram = on_datagram, .ctx = s },
         },
         .port = port,
@@ -878,15 +1054,19 @@ static bool sess_open(sess_t *s, const app_moqt_identity_t *id, const char *addr
     };
     s->cfg = &s->cfgs;
     ipaddr_aton(addr, &s->cfgs.server);
-    ESP_LOGI(TAG, "connecting to %s%s port %u as %s, connect count %llu, packets up to %u B",
-             local ? "local relay " : "", addr, port, id->name, (unsigned long long)s->count,
+    ESP_LOGI(TAG, "connecting to %s%s %s port %u as %s, connect count %llu, packets up to %u B",
+             local ? "local relay " : "", host, addr, port, id->name, (unsigned long long)s->count,
              CONFIG_APP_MAX_PACKET);
+    if (t->core >= 0) ESP_LOGI(TAG, "starting on its core %d", t->core);
     s->drv = qc_drv_open(&s->cfgs);
     return s->drv != NULL;
 }
 
+static void dir_drop(const sess_t *s);
+
 static void sess_close(sess_t *s, qc_stats_t *st)
 {
+    dir_drop(s);
     qc_drv_free(s->drv, st);
     s->drv = NULL;
     moq_client_free(s->moq);
@@ -895,19 +1075,18 @@ static void sess_close(sess_t *s, qc_stats_t *st)
 
 /* A move, make before break: a second session while `from` runs. At the
  * same relay it says MOVE_OPTION and keeps `from`'s track names. */
-static void start_move(sess_t *from, const char *addr, const char *host, uint16_t port, bool v6,
-                       bool local, bool same_relay, const char *why, int64_t now)
+static void start_move(sess_t *from, const target_t *t, bool same, const char *why, int64_t now)
 {
     sess_t *n = free_slot();
     if (!n || s_next || s_leaving || now < from->move_retry_us) return;
     ESP_LOGI(TAG, "%s: opening a second session, make before break%s", why,
-             same_relay ? " (MOVE_OPTION)" : "");
-    if (!sess_open(n, from->id, addr, host, port, v6, local, ROLE_NEXT)) {
+             same ? " (MOVE_OPTION)" : "");
+    if (!sess_open(n, from->id, t, ROLE_NEXT)) {
         ESP_LOGW(TAG, "move: no second session (resources); trying again in 2 s");
         from->move_retry_us = now + 2000000;
         return;
     }
-    if (same_relay) {
+    if (same) {
         n->move = true;
         n->tag = from->tag;
     }
@@ -1011,18 +1190,36 @@ static bool tick(qc_conn_t *c, void *ctx)
      * once that is usable. */
     if (s_test_move && !s_next && !s_leaving) {
         s_test_move = false;
-        start_move(s, s->addr, s->host, s->port, s->v6, s->local, true, "test move", now);
+        target_t t = same_relay(s);
+        start_move(s, &t, true, "test move", now);
+    } else if (s->goaway && s->goaway_other) {
+        /* The one address the relay gave (IPv6 only to a doorbell that came
+         * over a global IPv6 address), tried every 2 s while it is usable,
+         * until the old session ends; then the order from the top. */
+        const dir_place_t *p = &s->goaway_to;
+        bool v6 = v6_usable(p->addr6, now);
+        if (v6 || (p->addr4[0] && v4_usable())) {
+            target_t t = { .addr = v6 ? p->addr6 : p->addr4, .port = v6 ? p->port6 : p->port4,
+                           .addr6 = p->addr6, .port6 = p->port6, .host = p->name, .v6 = v6, .core = p->core };
+            start_move(s, &t, false, "GOAWAY to another relay", now);
+        }
     } else if (s->goaway) {
-        start_move(s, s->addr, s->host, s->port, s->v6, s->local, true, "GOAWAY", now);
+        target_t t = same_relay(s);
+        start_move(s, &t, true, "GOAWAY", now);
     } else if (!s->local && now >= s->v6_check_us) {
         s->v6_check_us = now + V6_CHECK_US;
         found_relay_t lr;
         if (app_call_state() == CALL_IDLE && app_discovery_found(&lr)) {
             static found_relay_t to;
             to = lr;
-            start_move(s, to.addr, to.host, to.port, to.v6, true, false, "local relay found", now);
-        } else if (!s->v6 && app_call_state() == CALL_IDLE && v6_usable(s->id, now)) {
-            start_move(s, s->id->relay_addr6, s->host, s->port, true, false, true, "IPv6 usable", now);
+            target_t t = { .addr = to.addr, .port = to.port, .host = to.host, .v6 = to.v6, .local = true, .core = -1 };
+            start_move(s, &t, false, "local relay found", now);
+        } else if (!s->v6 && app_call_state() == CALL_IDLE && v6_usable(s->addr6, now)) {
+            target_t t = same_relay(s);
+            t.addr = s->addr6;
+            t.port = s->port6;
+            t.v6 = true;
+            start_move(s, &t, true, "IPv6 usable", now);
         }
     }
     if (registered && !s_online) went_online();
@@ -1037,6 +1234,7 @@ static bool tick(qc_conn_t *c, void *ctx)
     video_tick(s, c, registered, now);
     slots_tick(s, c, now);
     renew_tick(s, registered, now);
+    dir_tick(s, registered);
     char note[NOTE_LEN];
     if (registered && s_notes && xQueuePeek(s_notes, note, 0) == pdTRUE &&
         send_text(note, strlen(note), s) == 0) {
@@ -1102,6 +1300,10 @@ static sess_t *run_sessions(qc_stats_t *st)
                 s_leaving = NULL;
                 s_dedup_until_us = now + 2000000;
             } else if (x == s_next) {
+                bool by_peer;
+                const char *why = qc_close_reason(qc_drv_conn(x->drv), &by_peer);
+                check_count_refused(x, why, by_peer);
+                check_cert_refused(x, qc_drv_conn(x->drv));
                 ESP_LOGW(TAG, "move: the second session ended before it registered; the first stays");
                 if (x->local && !x->connected_us) app_discovery_rest();
                 if (x->v6 && !x->local && !x->connected_us) {
@@ -1127,8 +1329,11 @@ static sess_t *run_sessions(qc_stats_t *st)
                 sess_t *ended = s_main;
                 bool peer;
                 const char *r = qc_close_reason(qc_drv_conn(ended->drv), &peer);
+                check_count_refused(ended, r, peer);
+                check_cert_refused(ended, qc_drv_conn(ended->drv));
                 snprintf(ended->why, sizeof(ended->why), "%s%s%s", !r ? "ended" : peer ? "closed by the relay" : "closed here",
                          r && *r ? ": " : "", r ? r : "");
+                dir_drop(ended);
                 qc_drv_free(ended->drv, st);
                 ended->drv = NULL;
                 moq_client_free(ended->moq);
@@ -1141,6 +1346,67 @@ static sess_t *run_sessions(qc_stats_t *st)
     }
 }
 
+/* --- where to connect -------------------------------------------------
+ *
+ * The owner's order: a local relay found on the network; if there is none
+ * or it cannot be reached, the relays a director names, in its order;
+ * if no director answers or none of its relays can be reached, the
+ * configured core relay. Each over IPv6 first when usable. A try that
+ * reaches no relay goes on to the next at once; once the order is used
+ * up, or a session ends, the doorbell waits as before and starts again
+ * at the top. A director's answer is held as long as it says. */
+
+typedef enum { STEP_LOCAL, STEP_DIRECTOR, STEP_CORE, STEP_DONE } step_t;
+static step_t s_step = STEP_LOCAL;
+static int s_try;                      /* in STEP_DIRECTOR: relay * 2 + (0 IPv6, 1 IPv4) */
+
+static void director_idle(void)
+{
+    app_call_tick(esp_timer_get_time(), false, no_send, NULL);
+}
+
+/* The next place to try, or false once the order is used up. */
+static bool next_target(const app_moqt_identity_t *id, target_t *t, const char **kind)
+{
+    static found_relay_t lr;
+    int64_t now = esp_timer_get_time();
+    if (s_step == STEP_LOCAL) {
+        s_step = STEP_DIRECTOR;
+        s_try = 0;
+        if (app_discovery_found(&lr)) {
+            *t = (target_t){ .addr = lr.addr, .port = lr.port, .host = lr.host, .v6 = lr.v6, .local = true,
+                             .core = -1 };
+            *kind = "local";
+            return true;
+        }
+    }
+    if (s_step == STEP_DIRECTOR) {
+        const dir_answer_t *a = app_director_answer(director_idle);
+        while (a && s_try < 2 * a->n_relays) {
+            const dir_place_t *p = &a->relays[s_try / 2];
+            bool v6 = s_try % 2 == 0;
+            s_try++;
+            if (v6 ? !v6_usable(p->addr6, now) : !(p->addr4[0] && v4_usable())) continue;
+            *t = (target_t){ .addr = v6 ? p->addr6 : p->addr4, .port = v6 ? p->port6 : p->port4,
+                             .addr6 = p->addr6, .port6 = p->port6, .host = p->name, .v6 = v6,
+                             .core = p->core, .handshake_limit_us = V6_HANDSHAKE_US };
+            *kind = "core";
+            return true;
+        }
+        s_step = STEP_CORE;
+    }
+    if (s_step == STEP_CORE) {
+        s_step = STEP_DONE;
+        bool v6 = v6_usable(id->relay_addr6, now);
+        *t = (target_t){ .addr = v6 ? id->relay_addr6 : id->relay_addr, .port = id->relay_port,
+                         .addr6 = id->relay_addr6, .port6 = id->relay_port, .host = id->relay_host, .v6 = v6,
+                         .fixed = true, .core = -1 };
+        *kind = "core";
+        return true;
+    }
+    return false;
+}
+
 void app_moqt_run(const app_moqt_identity_t *id)
 {
     /* The session above all media tasks: it mostly waits on the network,
@@ -1148,25 +1414,24 @@ void app_moqt_run(const app_moqt_identity_t *id)
     vTaskPrioritySet(NULL, 8);
     uint32_t window = WINDOW_START_MS;
     while (1) {
-        while (!net_if_is_up() || !net_time_is_synced()) {
+        while (!net_if_is_up()) {                     /* time comes with the relay's SETUP */
             offline_wait(500);
         }
         app_camera_set_bitrate(RATE_START);
-        /* A local relay found on the network first, else the
-         * configured one, over IPv6 when usable. */
-        static found_relay_t lr;
-        bool local = app_discovery_found(&lr);
-        bool v6 = local ? lr.v6 : v6_usable(id, esp_timer_get_time());
-        const char *addr = local ? lr.addr : v6 ? id->relay_addr6 : id->relay_addr;
-        const char *host = local ? lr.host : id->relay_host;
-        uint16_t port = local ? lr.port : id->relay_port;
-        s_relay_kind = local ? "local" : "core";
+        target_t t;
+        const char *kind = "";
+        if (!next_target(id, &t, &kind)) {             /* not after STEP_CORE: it resets below */
+            s_step = STEP_LOCAL;
+            continue;
+        }
+        bool from_core_step = s_step == STEP_DONE;     /* the configured core relay */
+        s_relay_kind = kind;
         s_relay_cut_off = false;
         app_ui_set_cut_off(false);
         app_leds_set_cut_off(false);
         sess_t *s = &s_pool[0];
         s_sessions++;
-        if (!sess_open(s, id, addr, host, port, v6, local, ROLE_MAIN)) {
+        if (!sess_open(s, id, &t, ROLE_MAIN)) {
             ESP_LOGE(TAG, "no session (resources)");
             offline_wait(1000);
             continue;
@@ -1189,27 +1454,35 @@ void app_moqt_run(const app_moqt_identity_t *id)
 
         if (s->goaway) {
             ESP_LOGI(TAG, "GOAWAY: the session ended before a new one took over; reconnecting now");
+            s_step = STEP_LOCAL;
             continue;
         }
         if (s->link_lost) {
+            s_step = STEP_LOCAL;
             ESP_LOGW(TAG, "network link lost: session ended, reconnecting once it is back");
             snprintf(s->state, sizeof(s->state), "link lost");
             debug_overlay_printf(STATUS_LINE, "MOQT link lost");
             continue;                                  /* waits for the link and an address */
         }
         if (s->local && !s->connected_us) {
-            app_discovery_rest();                      /* not reached: the configured relay now */
+            app_discovery_rest();                      /* not reached: a director next */
             continue;
         }
-        if (s->v6 && !s->local && !s->connected_us) {
+        if (!from_core_step && !s->connected_us) {
+            ESP_LOGW(TAG, "%s not reached; the next in order", s->host);
+            continue;                                  /* the director's next relay, or the core */
+        }
+        if (s->v6 && !s->connected_us) {
             /* IPv6 did not reach the relay: IPv4 at once, IPv6 rests. */
             s_v6_rest_until_us = esp_timer_get_time() + s_v6_rest_us;
             ESP_LOGW(TAG, "no session over IPv6; IPv4 now, IPv6 again in %lld min",
                      (long long)(s_v6_rest_us / 60000000));
             s_v6_rest_us = s_v6_rest_us * 2 > V6_REST_MAX_US ? V6_REST_MAX_US : s_v6_rest_us * 2;
+            s_step = STEP_CORE;                        /* the core again, over IPv4 */
             continue;
         }
         if (s->v6) s_v6_rest_us = V6_REST_START_US;   /* IPv6 worked */
+        s_step = STEP_LOCAL;                           /* after the wait: the order from the top */
         if (lasted_ms > 60000) window = WINDOW_START_MS;
         uint32_t wait = esp_random() % window;
         ESP_LOGW(TAG, "session ended after %lld s; next try in %lu ms (window %lu ms)",
