@@ -75,6 +75,14 @@ t0 = time.time()
 lines = []                        # (time, text) from the doorbell's console
 lock = threading.Lock()
 os.makedirs(OUT, exist_ok=True)
+# The last run's logs are kept, in a folder named by when that run ended.
+_last = [f for f in ("run.log", "serial.log", "relay.log", "soak.csv") if os.path.exists(os.path.join(OUT, f))]
+if _last:
+    _ended = max(os.path.getmtime(os.path.join(OUT, f)) for f in _last)
+    _keep = os.path.join(OUT, "run-" + time.strftime("%Y%m%d-%H%M%S", time.gmtime(_ended)))
+    os.makedirs(_keep, exist_ok=True)
+    for f in _last:
+        os.replace(os.path.join(OUT, f), os.path.join(_keep, f))
 slog = open(os.path.join(OUT, "serial.log"), "w")
 rlog = open(os.path.join(OUT, "run.log"), "w")
 
@@ -174,12 +182,15 @@ def compose(*args, chaos=True):
 # --- the desk -------------------------------------------------------------------
 
 desk_events = []
+desk_stopping = threading.Event()   # the run ends: the desk is not started again
 
 
 def desk():
     # Started again if it ends (a soak runs for hours).
     while True:
         desk_once()
+        if desk_stopping.is_set():
+            return
         say("desk ended; starting it again")
         subprocess.run(["docker", "rm", "-f", "desk-test"], capture_output=True)
         time.sleep(5)
@@ -395,6 +406,7 @@ def main():
     finally:
         after = perf()
         say("memory after:", after)
+        desk_stopping.set()
         subprocess.run(["docker", "rm", "-f", "desk-test"], capture_output=True)
         # The relay's log (its counters every minute, `streams_dropped` among
         # them) is gone once the stack is put back: kept, times in UTC.
@@ -403,6 +415,7 @@ def main():
             f.write(lr.stdout)
         r = compose("up", "-d", "--remove-orphans", chaos=False)
         compose("restart", "issuer", "fwservice", "testcall", "webrelay", chaos=False)
+        subprocess.run(["docker", "rm", "-f", "desk-test"], capture_output=True)   # one started meanwhile
         say("stack back as before" if r.returncode == 0 else "RESTORE FAILED: " + r.stderr[-300:])
     failed = [n for n, (ok, _) in results.items() if not ok]
     say("summary: %d of %d scenarios OK%s" % (len(results) - len(failed), len(results),
