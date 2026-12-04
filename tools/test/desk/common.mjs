@@ -47,8 +47,11 @@ export async function until(page, re, ms = 90000) {
   }
 }
 
+// Presses a button in the doorbell's row: the row containing BELL, so
+// another doorbell listed first is never pressed.
 export const click = (page, label) =>
-  page.click(`#bells tbody tr button:has-text("${label}")`).catch(() => console.log(`no ${label} button`));
+  page.click(`#bells tbody tr:has-text("${BELL}") button:has-text("${label}")`)
+    .catch(() => console.log(`no ${label} button`));
 
 // The desk's log lines about the doorbell that match `re`.
 export async function logLines(page, re) {

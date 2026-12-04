@@ -1,6 +1,6 @@
 // Check and Settings: prints the doorbell list, the settings panel's
 // information and the desk's log. TEST=1 also starts a test call.
-import { desk, logLines } from './common.mjs';
+import { desk, logLines, click } from './common.mjs';
 
 const { browser, page } = await desk();
 await page.waitForTimeout(2000);
@@ -8,7 +8,7 @@ await page.click('#check');
 await page.waitForTimeout(2000);
 const rows = await page.$$eval('#bells tbody tr', (t) => t.map((x) => x.innerText.replace(/\s+/g, ' ')));
 console.log('rows: ' + rows.join(' | '));
-await page.click('#bells tbody tr button:has-text("Settings")');
+await click(page, 'Settings');
 await page.waitForTimeout(6000);
 if (process.env.TEST === '1') {
   console.log('before: ' + await page.textContent('#setTestInfo'));
