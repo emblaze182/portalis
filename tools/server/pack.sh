@@ -10,7 +10,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 tools=$here/..
 DAPHNIS_REPO=${DAPHNIS_REPO:-$tools/../../daphnis}
-DAPHNIS_COMMIT=${DAPHNIS_COMMIT:-b56513e}
+DAPHNIS_COMMIT=${DAPHNIS_COMMIT:-7a871fa}
 out=${1:-.}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

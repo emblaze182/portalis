@@ -56,7 +56,7 @@ services:
   # (tools/comrelay/build.sh builds the image). It uses the relay
   # certificate devtest writes, and checks devices against the test issuer.
   comrelay:
-    image: portalis-comrelay:b56513e
+    image: portalis-comrelay:7a871fa
     command: ["--listen", "[::]:17443", "--network", "relay-net",
               "--cert", "/data/relay.der", "--key", "/data/relay.key.der",
               "--device-issuer", "/data/issuer.der",
@@ -84,7 +84,7 @@ services:
   # addresses in local/bench/ (director.toml, plan.txt). Port 17445 on the
   # host, as the relay has 17443.
   director:
-    image: portalis-director:b56513e
+    image: portalis-director:7a871fa
     command: ["-f", "/bench/director.toml", "--network", "relay-net",
               "--cert", "/data/director.der", "--key", "/data/director.key.der",
               "--issuer", "/data/issuer.der", "--factory", "/data/factory.der",
@@ -107,7 +107,7 @@ services:
   # devtest-data (issuer.der, issuer.key.pem) and keeps blocked.txt and
   # enrolled.log there.
   issuer:
-    image: portalis-issuer:b56513e
+    image: portalis-issuer:7a871fa
     # --listen: daphnis's issuer listens on 17443 by default, at an address
     # of its own; here it shares the relay's address, so it keeps 17002.
     command: ["serve", "--network", "relay-net", "--dir", "/data", "--listen", "[::]:17002",
@@ -126,7 +126,7 @@ services:
   # (tools/fwservice/build.sh builds the image). Images, rollout.txt and
   # canary.txt in local/fw/ (not in the repository): see tools/fwservice.
   fwservice:
-    image: portalis-fwservice:b56513e
+    image: portalis-fwservice:7a871fa
     environment:
       RELAY: "comrelay:17443"
     volumes:
@@ -141,7 +141,7 @@ services:
   # test calls, scores the audio and tells the desks of a missing test; its
   # record of each doorbell's tests is in the testcall-state volume.
   testcall:
-    image: portalis-testcall:b56513e
+    image: portalis-testcall:7a871fa
     environment:
       RELAY: "comrelay:17443"
     volumes:
@@ -156,7 +156,7 @@ services:
   # Only with `--profile stage4`: it publishes the doorbell's incoming
   # track, which the test desk takes from Stage 5 on.
   rsstub:
-    image: portalis-rsstub:b56513e
+    image: portalis-rsstub:7a871fa
     profiles: ["stage4"]
     environment:
       RELAY: "comrelay:17443"
