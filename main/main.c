@@ -25,6 +25,7 @@
 #include "app_debug_overlay.h"
 #include "app_net_test.h"
 #include "app_session.h"
+#include "app_aes_test.h"
 #include "app_backlight.h"
 #include "app_ui.h"
 #include "app_voice.h"
@@ -132,6 +133,7 @@ void app_main(void)
     if (app_discovery_start() != ESP_OK) {      /* local relays */
         ESP_LOGE(TAG, "local relay discovery not started");
     }
+    app_aes_test_start();                       /* a test build only */
     if (app_session_start() != ESP_OK) {
         ESP_LOGE(TAG, "session task not started");
     }

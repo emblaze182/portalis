@@ -40,6 +40,10 @@ CONFIG_COMPILER_OPTIMIZATION_PERF=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=10240
 CONFIG_FREERTOS_VTASKLIST_INCLUDE_COREID=y
 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+# A task that keeps a CPU from its idle task for 5 s restarts the doorbell
+# (its status then says "watchdog"). Logging alone left a doorbell whose
+# task was stuck for good dead until its power was cut.
+CONFIG_ESP_TASK_WDT_PANIC=y
 CONFIG_LV_USE_CLIB_MALLOC=y
 CONFIG_LV_USE_CLIB_STRING=y
 CONFIG_LV_USE_CLIB_SPRINTF=y

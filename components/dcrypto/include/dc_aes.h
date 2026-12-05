@@ -8,6 +8,12 @@
 #include <stdint.h>
 #include "aes/esp_aes.h"
 #include "aes/esp_aes_gcm.h"
+#if __has_include("sdkconfig.h")
+#include "sdkconfig.h"
+#endif
+#if CONFIG_APP_AES_TEST
+#include "dc_aes_sw.h"              /* the AES test: both engines (dc_aes_test.h) */
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -20,6 +26,9 @@ extern "C" {
 /* The context lives in internal RAM, wherever the owner is. */
 typedef struct {
     esp_gcm_context *gcm;
+#if CONFIG_APP_AES_TEST
+    dc_gcm_sw_t *sw;
+#endif
 } dc_aes128_gcm_t;
 
 int dc_aes128_gcm_init(dc_aes128_gcm_t *c, const uint8_t key[DC_AES128_KEY_LEN]);
@@ -39,6 +48,9 @@ int dc_aes128_gcm_open(dc_aes128_gcm_t *c, const uint8_t iv[DC_GCM_IV_LEN],
 
 typedef struct {
     esp_aes_context aes;
+#if CONFIG_APP_AES_TEST
+    dc_aes_sw_t sw;
+#endif
 } dc_aes128_ecb_t;
 
 int dc_aes128_ecb_init(dc_aes128_ecb_t *c, const uint8_t key[DC_AES128_KEY_LEN]);

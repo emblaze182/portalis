@@ -50,3 +50,10 @@ cc -std=gnu11 -O1 -g -Wall -Wextra $san -include "$here/stubs/host.h" -I "$fz/st
    -I "$root/components/quic/include" -I "$root/components/moqt/include" \
    "$here/test_moq.c" "$root/components/moqt/moq_client.c" -o "$out/test_moq"
 "$out/test_moq"
+
+# AES-128 and GCM in software (components/dcrypto/dc_aes_sw.c): the
+# published vectors, then random cases against OpenSSL.
+cc -std=gnu11 -O1 -g -Wall -Wextra -Wno-deprecated-declarations $san -I "$ossl/include" \
+   -I "$root/components/dcrypto/include" \
+   "$here/test_aes.c" "$root/components/dcrypto/dc_aes_sw.c" -L "$ossl/lib" -lcrypto -o "$out/test_aes"
+"$out/test_aes"
