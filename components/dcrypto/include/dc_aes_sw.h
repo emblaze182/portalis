@@ -1,7 +1,7 @@
 /*
- * AES-128 and GCM in software (FIPS-197, NIST SP 800-38D), beside the P4's
- * AES hardware: a fallback to it, and the check of its results. Plain C,
- * no ESP-IDF, so the host tests build it as it is.
+ * AES-128 and GCM in software (FIPS-197, NIST SP 800-38D): QUIC's and
+ * TLS's packet protection, through dc_aes.h. Plain C, no ESP-IDF, so the
+ * host tests build it as it is.
  *
  * Table-based: its time depends on the data through the caches, as table
  * AES does; the hardware's does not.

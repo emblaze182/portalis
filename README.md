@@ -13,7 +13,7 @@ It is quite possibly the most over-engineered doorbell on this planet. That was 
 ## What makes it different
 
 - **No cloud account, no app, no SIP.** The doorbell opens one outgoing QUIC connection to a relay of the [daphnis](https://github.com/emblaze182/daphnis) network. Whoever answers does so in a browser tab. Nothing listens at the door, so there is nothing to port-forward and nothing to scan.
-- **Its own TLS 1.3, QUIC and MoQT.** The whole client side, from the UDP packet to the media track, is about 7,000 lines of C in this repository, written against the RFCs and the MoQT draft. It uses the chip's crypto hardware for AES, SHA and elliptic curves.
+- **Its own TLS 1.3, QUIC and MoQT.** The whole client side, from the UDP packet to the media track, is about 7,000 lines of C in this repository, written against the RFCs and the MoQT draft. It uses the chip's crypto hardware for SHA and elliptic curves; AES-GCM runs in software, which during a call costs less than the chip's AES unit.
 - **An identity, not a password.** Every doorbell has a certificate. It makes its own keys, enrols with a birth certificate, and renews its working certificate every few weeks over the same connection it rings on.
 - **Hardened like a server.** Everything the doorbell reads from the network is fuzzed with libFuzzer under the address and undefined-behaviour sanitizers. A chaos rig cuts, delays and reorders its network on a real board while it takes calls.
 - **Voice that sounds like a phone call.** Opus at 16 kHz, with echo cancellation, neural noise suppression and voice detection on the device.
@@ -83,7 +83,7 @@ flowchart TB
     moqt["MoQT client, draft 18<br/>signal tracks, media tracks, fetch, local relay discovery, reconnect"]
     quic["QUIC client<br/>streams, datagrams, keep-alive, session tickets"]
     tls["TLS 1.3 client<br/>one fixed profile, certificates, renewal requests"]
-    crypto["Crypto on the chip's hardware<br/>AES-GCM, SHA-256, ECDH and ECDSA on P-256"]
+    crypto["Crypto<br/>AES-GCM in software<br/>SHA-256, ECDH and ECDSA on P-256 on the chip's hardware"]
     udp["UDP on lwIP's raw API, IPv4 and IPv6<br/>Ethernet"]
     app --> ui
     app --> voice
@@ -100,7 +100,7 @@ flowchart TB
 | `tls13` | TLS 1.3 client for exactly one profile: AES-128-GCM, ECDHE and ECDSA on P-256, tickets, no 0-RTT. Its handshake is handed to QUIC, which a stock TLS library cannot do | `components/tls13` |
 | `quic` | QUIC version 1 client, narrowed to what a doorbell needs: one connection, streams, unreliable datagrams, keep-alives, loss recovery for stream data | `components/quic` |
 | `moqt` | MoQT client for draft 18: setup, subscribe, publish, fetch, object datagrams and subgroup streams | `components/moqt` |
-| `dcrypto` | The chip's AES, SHA and elliptic-curve hardware behind small functions, with a self-test at start | `components/dcrypto` |
+| `dcrypto` | AES-128-GCM in software; the chip's SHA and elliptic-curve hardware behind small functions; a self-test at start | `components/dcrypto` |
 | `net` | Ethernet, UDP on lwIP's raw API with no copies, and time | `components/net` |
 | `main` | The doorbell itself: ring flow, calls, voice, video, screen, button and LEDs, identity, updates, settings, console | `main` |
 

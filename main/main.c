@@ -25,12 +25,12 @@
 #include "app_debug_overlay.h"
 #include "app_net_test.h"
 #include "app_session.h"
-#include "app_aes_test.h"
 #include "app_backlight.h"
 #include "app_ui.h"
 #include "app_voice.h"
 #include "app_desk_video.h"
 #include "app_camera.h"
+#include "dc_aes_sw.h"
 #include "dc_selftest.h"
 #include "esp_pm.h"
 
@@ -75,6 +75,7 @@ static void power_init(void)
 void app_main(void)
 {
     ESP_LOGI(TAG, "setup %s", CONFIG_APP_BOARD_NAME);
+    dc_aes_sw_prepare();                       /* AES tables, before any task uses them */
     power_init();
     app_update_init();                         /* a new image must register in time */
     app_settings_init();                       /* before everything they set */
@@ -133,7 +134,6 @@ void app_main(void)
     if (app_discovery_start() != ESP_OK) {      /* local relays */
         ESP_LOGE(TAG, "local relay discovery not started");
     }
-    app_aes_test_start();                       /* a test build only */
     if (app_session_start() != ESP_OK) {
         ESP_LOGE(TAG, "session task not started");
     }

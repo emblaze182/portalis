@@ -110,7 +110,7 @@ bool dc_equal(const void *a, const void *b, size_t len)
 int dc_aes128_gcm_init(dc_aes128_gcm_t *c, const uint8_t key[DC_AES128_KEY_LEN])
 {
     (void)key;
-    c->gcm = malloc(sizeof(esp_gcm_context));      /* so a leaked context shows */
+    c->gcm = malloc(sizeof(dc_gcm_sw_t));      /* so a leaked context shows */
     return c->gcm ? 0 : -1;
 }
 

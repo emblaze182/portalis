@@ -206,16 +206,6 @@ menu "Doorbell app"
             QUIC echo tests, before the session with the relay starts.
             Costs about 3 s at boot.
 
-    config APP_AES_TEST
-        bool "AES test: watch the hardware, stress it, compare with software"
-        default n
-        help
-            A test build only (main/app_aes_test.c). Logs any hardware AES
-            call inside for 0.5 s with what it was given; times both
-            engines at start; the traffic changes engine every 20 s with
-            the cost of each logged every 10 s; a stress task checks the
-            hardware against the software, about 100 cases a second.
-
     config APP_DEVTEST_TLS_PORT
         int "Test TLS peer port (TCP, tools/devtest)"
         default 17003
