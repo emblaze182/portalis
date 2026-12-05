@@ -311,8 +311,10 @@ def soak(hours, seed):
     end = time.time() + hours * 3600
     rows, next_summary = [], time.time() + 3600
     names, weights = list(SOAK_WEIGHTS), list(SOAK_WEIGHTS.values())
-    first = perf()
-    base_tracks = first[4] if first else None
+    # The tracks after the first round are the level: before it, the
+    # doorbell may not yet have opened its outgoing signal track, which it
+    # keeps from its first ring on.
+    base_tracks = None
 
     def summary(final):
         done = len(rows)
@@ -346,10 +348,13 @@ def soak(hours, seed):
         rest = rnd.uniform(30, 120)
         time.sleep(rest)
         m = perf() or (None,) * 8
-        # Tracks above the level before the soak: something of the call
-        # was left.
-        if m[4] is not None and base_tracks is not None and m[4] > base_tracks:
-            say("  tracks %d after the round, %d before the soak: something was left" % (m[4], base_tracks))
+        # Tracks above the level after the first round: something of the
+        # call was left.
+        if base_tracks is None and m[4] is not None:
+            base_tracks = m[4]
+            say("  tracks after the first round: %d, the level for the soak" % base_tracks)
+        elif m[4] is not None and base_tracks is not None and m[4] > base_tracks:
+            say("  tracks %d after the round, %d after the first: something was left" % (m[4], base_tracks))
             ok = False
         rows.append((time.time() - t0, name, ok, crash,
                      *[run.last[k] for k in ("answers", "breaks", "desk_breaks", "session_ends")], *m))
