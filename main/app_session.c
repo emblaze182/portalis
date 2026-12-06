@@ -39,6 +39,9 @@ static void session_task(void *arg)
         .ca = ca, .ca_len = ca_len,
         .relay_addr = SERVER_V4,
         .relay_addr6 = CONFIG_APP_SERVER_V6,
+        .relay_addr_2 = CONFIG_APP_SERVER_V4_2,
+        .relay_addr6_2 = CONFIG_APP_SERVER_V6_2,
+        .relay_port_2 = CONFIG_APP_SERVER_PORT_2,
         .relay_port = CONFIG_APP_RELAY_PORT,
         .relay_host = relay_host,
     };

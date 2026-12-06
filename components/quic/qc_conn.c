@@ -1090,7 +1090,11 @@ static int process_frames(qc_conn_t *c, int s, const uint8_t *payload, size_t le
         case 0x19: get_v(&r); break;                                /* RETIRE_CONNECTION_ID */
         case 0x1a: {                                                /* PATH_CHALLENGE */
             const uint8_t *d = get_b(&r, 8);
-            if (d) { memcpy(c->path_data, d, 8); c->path_response_pending = true; }
+            if (d) {
+                memcpy(c->path_data, d, 8);
+                c->path_response_pending = true;
+                c->stats.path_challenges++;
+            }
             break;
         }
         case 0x1b: get_b(&r, 8); break;                             /* PATH_RESPONSE */
@@ -1857,6 +1861,16 @@ const char *qc_peer_name(const qc_conn_t *c) { return c->tls && c->tls_done ? tl
 void qc_close(qc_conn_t *c, uint64_t error, const char *reason)
 {
     conn_close(c, error, reason, false);
+}
+
+uint32_t qc_idle_timeout_ms(const qc_conn_t *c)
+{
+    return (uint32_t)(c->idle_timeout_us / 1000);
+}
+
+void qc_set_keep_alive(qc_conn_t *c, uint32_t ms)
+{
+    c->cfg.keep_alive_ms = ms;
 }
 
 void qc_get_stats(const qc_conn_t *c, qc_stats_t *st)

@@ -17,6 +17,7 @@
 #include "esp_timer.h"
 #include "fz_common.h"
 #include "qc.h"
+#include "qc_probe.h"
 
 #define CID 8
 static const uint8_t SERVER_CID[CID] = { 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11 };
@@ -51,6 +52,8 @@ static void cb_dgram(void *ctx, const uint8_t *d, size_t n)
 {
     (void)ctx;
     if (n) { volatile uint8_t x = d[0] ^ d[n - 1]; (void)x; }
+    uint64_t seq, delay;                       /* a NAT probe's pong is read from a datagram */
+    if (qc_probe_decode(d, n, &seq, &delay)) { volatile uint64_t y = seq ^ delay; (void)y; }
     s_dgrams++;
 }
 static void cb_ticket(void *ctx, const tls13_ticket_t *t) { (void)ctx; (void)t; }
@@ -156,6 +159,8 @@ static void silent_peer(qc_conn_t *c)
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
+    uint64_t seq, delay;                       /* the input as a pong, too */
+    if (qc_probe_decode(data, size, &seq, &delay)) { volatile uint64_t y = seq ^ delay; (void)y; }
     size_t ca_len;
     const uint8_t *ca = fz_ca(&ca_len);
     static const uint8_t own_cert[] = { 0x30, 0x03, 0x02, 0x01, 0x00 };

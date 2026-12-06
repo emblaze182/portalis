@@ -21,6 +21,16 @@ EOF
 fi
 
 chmod 700 data
+# The relay is behind Docker's port mapping. The kernel forgets the mapping
+# of a UDP flow silent for nf_conntrack_udp_timeout_stream (120 s on many
+# systems); the relay's packets after that leave from the wrong address and
+# are lost: a doorbell's NAT probe asks up to 5 min, the relay holds a
+# silent session 6 min. 600 s, also after a restart (the module first).
+echo nf_conntrack > /etc/modules-load.d/doorbell-relay.conf
+echo 'net.netfilter.nf_conntrack_udp_timeout_stream = 600' > /etc/sysctl.d/90-doorbell-relay.conf
+modprobe nf_conntrack 2>/dev/null || true
+sysctl -q -p /etc/sysctl.d/90-doorbell-relay.conf ||
+    echo "could not set the UDP timeout: see /etc/sysctl.d/90-doorbell-relay.conf"
 # Firmware updates: images and rollout files; never overwritten here.
 mkdir -p fw
 [ -f fw/rollout.txt ] || printf '# Firmware rollout: <setup> <version> canary|all\n' > fw/rollout.txt

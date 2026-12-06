@@ -16,6 +16,9 @@
  * the MoQT task; the answer stays until the next call. */
 const dir_answer_t *app_director_answer(void (*idle)(void));
 
+/* The answer held, while it is valid; NULL without asking. */
+const dir_answer_t *app_director_held(void);
+
 /* A list of directors from a core relay: kept in place of the saved one,
  * unless empty. */
 void app_director_take_list(const char *json, size_t len);

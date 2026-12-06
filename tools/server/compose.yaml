@@ -20,12 +20,14 @@ services:
     restart: unless-stopped
 
   # The daphnis relay, unchanged, from daphnis commit @DAPHNIS_COMMIT@. The doorbell connects here.
+  # No --idle: the relay offers its default, and each side sets its own
+  # (the doorbell three of its keep-alives, its NAT probe longer).
   comrelay:
     image: portalis/comrelay:@DAPHNIS_COMMIT@-amd64
     command: ["--listen", "[::]:17443", "--network", "relay-net",
               "--cert", "/data/relay.der", "--key", "/data/relay.key.der",
               "--device-issuer", "/data/issuer.der",
-              "--name", "test", "--idle", "30", "--stats", "60",
+              "--name", "test", "--stats", "60",
               "--rules", "/rules/rules.txt",
               "--cache", "fw/**"]
     volumes:

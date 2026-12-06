@@ -64,6 +64,9 @@ size_t app_status_json(char *out, size_t cap)
     cJSON_AddStringToObject(o, "reset", app_status_reset_reason());
     add_time(o, "online_since", st.online_at_ms);
     cJSON_AddNumberToObject(o, "drops", st.drops);
+    if (st.keep_alive_ms) cJSON_AddNumberToObject(o, "keep_alive_s", (double)st.keep_alive_ms / 1000);
+    if (st.nat_ms) cJSON_AddNumberToObject(o, "nat_s", (double)st.nat_ms / 1000);
+    if (st.nat_probe) cJSON_AddBoolToObject(o, "nat_probe", true);
     cJSON_AddNumberToObject(o, "off_s", (double)(st.off_total_ms / 1000));
     if (st.drops) {
         cJSON *d = cJSON_AddObjectToObject(o, "last_drop");

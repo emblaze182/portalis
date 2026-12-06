@@ -11,6 +11,9 @@ typedef struct {
     size_t ca_len;
     const char *relay_addr;      /* IPv4 address of the relay */
     const char *relay_addr6;     /* its IPv6 address, preferred when usable; "" = none */
+    const char *relay_addr_2;    /* its second IPv4 address, for the NAT probe only; "" = none */
+    const char *relay_addr6_2;   /* its second IPv6 address, for the NAT probe only; "" = none */
+    uint16_t relay_port_2;       /* the port there; 0 = relay_port */
     uint16_t relay_port;
     const char *relay_host;      /* its name: "<name>.core-relay.<network>" */
 } app_moqt_identity_t;
@@ -38,6 +41,9 @@ typedef struct {
     int64_t off_total_ms;        /* offline since the start, in all (from boot to
                                     the first session too) */
     char drop_why[72];
+    uint32_t keep_alive_ms;      /* the session's keep-alive in force; 0 = no session */
+    uint32_t nat_ms;             /* the NAT's timeout learned on this network; 0 = none */
+    bool nat_probe;              /* learning it now */
 } app_moqt_status_t;
 void app_moqt_status(app_moqt_status_t *out);
 

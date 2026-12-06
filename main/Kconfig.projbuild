@@ -103,6 +103,34 @@ menu "Doorbell app"
             address (fc00::/7) is used with the doorbell's own unique local
             address, for an IPv6 test on the LAN.
 
+    config APP_SERVER_V4_2
+        string "The relay server's second IPv4 address, for the NAT probe (empty = none)"
+        default ""
+        help
+            Where the server has a second IPv4 address, the doorbell learns
+            its NAT's timeout there (a silent second connection, the NAT
+            probe), while its session runs at APP_SERVER_V4, and keeps alive
+            by what it learned. Used for nothing else. Empty, and no
+            director naming a second relay: a keep-alive of 25 s. Set it in
+            sdkconfig.defaults.local or the site's settings.
+
+    config APP_SERVER_V6_2
+        string "The relay server's second IPv6 address, for the NAT probe (empty = none)"
+        default ""
+        help
+            As APP_SERVER_V4_2, for a session over IPv6 (at APP_SERVER_V6):
+            a firewall or NAT on the way may forget an idle IPv6 flow too.
+
+    config APP_SERVER_PORT_2
+        int "The UDP port at the second addresses (0 = the relay's port)"
+        range 0 65535
+        default 0
+        help
+            Where the NAT probe goes at APP_SERVER_V4_2 and APP_SERVER_V6_2.
+            A test bench with one address per family names its own address
+            there and another port, which a NAT stand-in forwards to the
+            relay.
+
     config APP_RELAY_PORT
         int "daphnis relay UDP port"
         default 17443

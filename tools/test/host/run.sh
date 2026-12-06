@@ -42,6 +42,12 @@ cc -std=gnu11 -O1 -g -Wall -Wextra $san -include "$here/stubs/host.h" -I "$root/
    "$here/test_director.c" "$root/main/dir_answer.c" "$out/cJSON.o" -o "$out/test_director"
 "$out/test_director"
 
+# The NAT probe's messages and the search for the NAT's timeout
+# (components/quic/qc_probe.c).
+cc -std=gnu11 -O1 -g -Wall -Wextra $san -I "$root/components/quic/include" \
+   "$here/test_probe.c" "$root/components/quic/qc_probe.c" -o "$out/test_probe"
+"$out/test_probe"
+
 # The MoQT client's incoming signal track on a slow line
 # (components/moqt/moq_client.c over a stand-in for QUIC).
 fz=$here/../fuzz

@@ -64,6 +64,9 @@ typedef struct {
     uint64_t datagrams_sent, datagrams_received;
     uint32_t srtt_us, rttvar_us, min_rtt_us;
     uint32_t pto_count;
+    /* PATH_CHALLENGEs received: the peer checks a new address of ours,
+     * as after a NAT gave us a new mapping. */
+    uint32_t path_challenges;
 } qc_stats_t;
 
 /* `now_us` is a monotonic clock in microseconds. */
@@ -88,6 +91,11 @@ bool qc_is_resumed(const qc_conn_t *c);
 const char *qc_peer_name(const qc_conn_t *c);
 void qc_close(qc_conn_t *c, uint64_t error, const char *reason);
 void qc_get_stats(const qc_conn_t *c, qc_stats_t *st);
+/* The idle timeout in force: ours, or the peer's once its transport
+ * parameters came, whichever is smaller. */
+uint32_t qc_idle_timeout_ms(const qc_conn_t *c);
+/* A new keep-alive interval (0 = off), from the next packet on. */
+void qc_set_keep_alive(qc_conn_t *c, uint32_t ms);
 
 /* Streams. Returns the new stream id, or -1 when the peer's limit is reached. */
 int64_t qc_open_bidi(qc_conn_t *c);

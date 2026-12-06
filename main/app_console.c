@@ -8,6 +8,7 @@
 #include "app_test.h"
 #include "app_ui.h"
 #include "app_moqt.h"
+#include "app_keepalive.h"
 #include "app_call.h"
 #include "esp_system.h"
 #include "esp_heap_caps.h"
@@ -139,6 +140,9 @@ static void command(char *line)
         /* Test of make before break: as if the relay sent GOAWAY. */
         app_moqt_test_move();
         printf("move: a new session at the same relay, make before break\n");
+    } else if (strcmp(line, "nat forget") == 0) {
+        app_ka_forget();
+        printf("nat forget: the NAT's timeout is learned again (test)\n");
     } else if (strcmp(line, "restart") == 0) {
         if (app_call_state() == CALL_IDLE) {
             printf("restarting\n");
@@ -149,7 +153,7 @@ static void command(char *line)
         }
         printf("restart: not during a call\n");
     } else {
-        printf("commands: status | perf [s] | test | ring | settings | settings set <password> {\"speaker\":80} | restart | move\n");
+        printf("commands: status | perf [s] | test | ring | settings | settings set <password> {\"speaker\":80} | restart | move | nat forget\n");
     }
     fflush(stdout);
 }

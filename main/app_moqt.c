@@ -40,6 +40,7 @@
 #include "app_discovery.h"
 #include "app_ui.h"
 #include "app_leds.h"
+#include "app_keepalive.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_random.h"
@@ -131,6 +132,7 @@ typedef struct {
     int cert_sub, cert_pub;      /* slots, -1 when none */
     int64_t renew_start_us;      /* 0 when no renewal runs */
     bool cert_sent;
+    uint32_t keep_ms;            /* its keep-alive in force, once connected */
     char state[48];
 } sess_t;
 
@@ -293,6 +295,9 @@ static void on_signal(void *ctx, uint64_t group, const uint8_t *d, size_t n)
         s->settings_due = true;
     } else if (n == 4 && memcmp(d, "test", 4) == 0) {
         app_test_request();                            /* a test call now */
+    } else if (n == 10 && memcmp(d, "nat forget", 10) == 0) {
+        app_ka_forget();                               /* learn the keep-alive again, now */
+        s->status_due = true;
     } else if (app_test_on_signal(d, n, esp_timer_get_time())) {
         s->status_due = true;
     } else {
@@ -347,6 +352,8 @@ static int64_t s_drop_at_ms, s_drop_off_ms;
 static int64_t s_off_since_us;         /* offline since (monotonic); 0 at the start = since boot */
 static int64_t s_off_total_us;         /* offline time since the start, outages that ended */
 static char s_drop_why[72];
+static volatile uint32_t s_keep_ms, s_nat_ms;    /* for the status: the main session's */
+static volatile bool s_nat_probe;
 
 static void went_online(void)
 {
@@ -373,6 +380,7 @@ void app_moqt_status(app_moqt_status_t *out)
         .online = s_online, .online_at_ms = s_online ? s_online_at_ms : 0,
         .drops = s_drops, .drop_at_ms = s_drop_at_ms, .drop_off_ms = s_drop_off_ms,
         .off_total_ms = (s_off_total_us + (s_online ? 0 : esp_timer_get_time() - s_off_since_us)) / 1000,
+        .keep_alive_ms = s_online ? s_keep_ms : 0, .nat_ms = s_nat_ms, .nat_probe = s_nat_probe,
     };
     snprintf(out->drop_why, sizeof(out->drop_why), "%s", s_drop_why);
 }
@@ -993,6 +1001,35 @@ static target_t same_relay(const sess_t *s)
                        .host = s->host, .v6 = s->v6, .local = s->local, .fixed = s->fixed, .core = s->core };
 }
 
+/* Another relay for the NAT probe (app_keepalive.h): one a director named,
+ * else the configured core relay, else its second address, at an address
+ * and port of the session's family that are not the session's own. */
+static bool probe_place(const sess_t *s, ka_place_t *o)
+{
+    const dir_answer_t *a = app_director_held();
+    for (int i = 0; a && i < a->n_relays; i++) {
+        const dir_place_t *p = &a->relays[i];
+        const char *addr = s->v6 ? p->addr6 : p->addr4;
+        uint16_t port = s->v6 ? p->port6 : p->port4;
+        if (addr[0] && (strcmp(addr, s->addr) || port != s->port)) {
+            *o = (ka_place_t){ .addr = addr, .host = p->name, .port = port, .v6 = s->v6 };
+            return true;
+        }
+    }
+    const char *addr = s->v6 ? s->id->relay_addr6 : s->id->relay_addr;
+    if (addr && addr[0] && (strcmp(addr, s->addr) || s->id->relay_port != s->port)) {
+        *o = (ka_place_t){ .addr = addr, .host = s->id->relay_host, .port = s->id->relay_port, .v6 = s->v6 };
+        return true;
+    }
+    addr = s->v6 ? s->id->relay_addr6_2 : s->id->relay_addr_2;
+    uint16_t port = s->id->relay_port_2 ? s->id->relay_port_2 : s->id->relay_port;
+    if (addr && addr[0] && (strcmp(addr, s->addr) || port != s->port)) {
+        *o = (ka_place_t){ .addr = addr, .host = s->id->relay_host, .port = port, .v6 = s->v6 };
+        return true;
+    }
+    return false;
+}
+
 /* Prepares a session and opens its connection to the target. */
 static bool sess_open(sess_t *s, const app_moqt_identity_t *id, const target_t *t, role_t role)
 {
@@ -1025,6 +1062,8 @@ static bool sess_open(sess_t *s, const app_moqt_identity_t *id, const target_t *
     s->port = port;
     snprintf(s->state, sizeof(s->state), "connecting");
     size_t cert_len = app_identity_get(s->key, s->cert, sizeof(s->cert));
+    uint32_t keep_ms, idle_ms;
+    app_ka_for(local, v6, &keep_ms, &idle_ms);
     bool floor_only;
     int64_t check_ms = net_time_check_ms(&floor_only);
     s->cfgs = (qc_driver_config_t){
@@ -1036,8 +1075,8 @@ static bool sess_open(sess_t *s, const app_moqt_identity_t *id, const target_t *
             .ca_der = id->ca, .ca_len = id->ca_len,
             .cert_der = s->cert, .cert_len = cert_len,
             .key = s->key,
-            .idle_timeout_ms = 30000,
-            .keep_alive_ms = 5000,                 /* only our packets keep NAT open */
+            .idle_timeout_ms = idle_ms,
+            .keep_alive_ms = keep_ms,              /* only our packets keep NAT open (app_keepalive.h) */
             .wall_clock_ms = check_ms,
             .wall_clock_is_floor = floor_only,     /* no agreed time yet: certificate ends only */
             .max_packet = CONFIG_APP_MAX_PACKET,   /* both ways, IPv4 and IPv6 */
@@ -1054,9 +1093,9 @@ static bool sess_open(sess_t *s, const app_moqt_identity_t *id, const target_t *
     };
     s->cfg = &s->cfgs;
     ipaddr_aton(addr, &s->cfgs.server);
-    ESP_LOGI(TAG, "connecting to %s%s %s port %u as %s, connect count %llu, packets up to %u B",
-             local ? "local relay " : "", host, addr, port, id->name, (unsigned long long)s->count,
-             CONFIG_APP_MAX_PACKET);
+    ESP_LOGI(TAG, "connecting to %s%s %s port %u as %s, connect count %llu, packets up to %u B, "
+             "keep-alive %lu s", local ? "local relay " : "", host, addr, port, id->name,
+             (unsigned long long)s->count, CONFIG_APP_MAX_PACKET, (unsigned long)(keep_ms / 1000));
     if (t->core >= 0) ESP_LOGI(TAG, "starting on its core %d", t->core);
     s->drv = qc_drv_open(&s->cfgs);
     return s->drv != NULL;
@@ -1079,6 +1118,7 @@ static void start_move(sess_t *from, const target_t *t, bool same, const char *w
 {
     sess_t *n = free_slot();
     if (!n || s_next || s_leaving || now < from->move_retry_us) return;
+    app_ka_stop("a move runs");                    /* two connections at most */
     ESP_LOGI(TAG, "%s: opening a second session, make before break%s", why,
              same ? " (MOVE_OPTION)" : "");
     if (!sess_open(n, from->id, t, ROLE_NEXT)) {
@@ -1161,6 +1201,7 @@ static bool tick(qc_conn_t *c, void *ctx)
     }
     if (!s->moq) {
         s->connected_us = now;
+        s->keep_ms = app_ka_connected(c, s->cfgs.qc.keep_alive_ms);
         static const moq_callbacks_t cb_template = { 0 };
         moq_callbacks_t cb = cb_template;
         cb.state = on_state;
@@ -1221,6 +1262,21 @@ static bool tick(qc_conn_t *c, void *ctx)
             t.v6 = true;
             start_move(s, &t, true, "IPv6 usable", now);
         }
+    }
+    if (!s_next && !s_leaving && registered && !s->goaway) {
+        ka_place_t other;
+        bool have = probe_place(s, &other);
+        if (app_ka_tick(c, s->local, s->v6, s->cfgs.qc.keep_alive_ms, app_call_state() == CALL_IDLE,
+                        have ? &other : NULL, now)) {
+            target_t t = same_relay(s);
+            start_move(s, &t, true, "a new keep-alive", now);
+        }
+        uint32_t nat;
+        bool probing;
+        app_ka_status(s->v6, &nat, &probing);
+        s_keep_ms = s->keep_ms;
+        s_nat_ms = s->local ? 0 : nat;
+        s_nat_probe = probing;
     }
     if (registered && !s_online) went_online();
     if (registered) app_update_confirm();           /* a new image is good */
@@ -1326,6 +1382,7 @@ static sess_t *run_sessions(qc_stats_t *st)
                     sess_close(s_leaving, NULL);
                     s_leaving = NULL;
                 }
+                app_ka_stop("the session ended");
                 sess_t *ended = s_main;
                 bool peer;
                 const char *r = qc_close_reason(qc_drv_conn(ended->drv), &peer);
@@ -1342,6 +1399,7 @@ static sess_t *run_sessions(qc_stats_t *st)
                 return ended;
             }
         }
+        app_ka_step(&next_us);
         if (s_main || s_next) qc_drv_wait(next_us);
     }
 }
@@ -1412,6 +1470,7 @@ void app_moqt_run(const app_moqt_identity_t *id)
     /* The session above all media tasks: it mostly waits on the network,
      * and when it falls behind, video piles up in the QUIC buffers. */
     vTaskPrioritySet(NULL, 8);
+    app_ka_init(id);
     uint32_t window = WINDOW_START_MS;
     while (1) {
         while (!net_if_is_up()) {                     /* time comes with the relay's SETUP */

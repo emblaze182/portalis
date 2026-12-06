@@ -239,6 +239,11 @@ static bool ask_dns(ask_t *a)
     return false;
 }
 
+const dir_answer_t *app_director_held(void)
+{
+    return s_have && esp_timer_get_time() < s_held_until_us ? s_held : NULL;
+}
+
 const dir_answer_t *app_director_answer(void (*idle)(void))
 {
     int64_t now = esp_timer_get_time();

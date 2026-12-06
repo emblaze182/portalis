@@ -1,6 +1,6 @@
 #!/bin/sh
 # Fuzz tests of what the doorbell reads from the network: certificates
-# (x509), the TLS handshake (tls), QUIC packets (quic), MoQT messages
+# (x509), the TLS handshake (tls), QUIC packets (quic, with the NAT probe's pong), MoQT messages
 # (moq) and a director's answer (director). Built from the firmware's own sources with libFuzzer and the
 # address and undefined-behaviour sanitizers, in a Docker container.
 #

@@ -28,7 +28,7 @@ build() {   # target, sources...
 }
 build x509 "$src/components/tls13/x509.c"
 build tls $tls
-build quic "$src/components/quic/qc_conn.c" $tls
+build quic "$src/components/quic/qc_conn.c" "$src/components/quic/qc_probe.c" $tls
 build moq "$src/components/moqt/moq_client.c"
 cjson=$src/managed_components/espressif__cjson/cJSON
 build director -I "$src/main" -I "$cjson" "$src/main/dir_answer.c" "$cjson/cJSON.c"
