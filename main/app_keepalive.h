@@ -12,7 +12,11 @@
  * while no call runs, with four fifths of that, at most 96 s.
  * Kept in flash per network. Forgotten, back to 25 s, when the relay had
  * to check a new address of ours three times in a row: the NAT let the
- * mapping go between two keep-alives.
+ * mapping go between two keep-alives. And checked after every passed
+ * periodic test call: a NAT that gives the same port back, or a firewall
+ * (IPv6), lets a mapping go without a new address; one pong after five
+ * fourths of the keep-alive on the probe connection, two lost: forgotten,
+ * back to 25 s at once and learning again.
  *
  * Only the MoQT task calls these.
  */
@@ -59,6 +63,10 @@ void app_ka_step(uint64_t *next_us);
 /* The probe stops, to start again later: the main session ended, or a
  * move runs (two connections at most). */
 void app_ka_stop(const char *why);
+
+/* A periodic test call passed: the learned interval is checked once,
+ * from the next tick without a call. Any task. */
+void app_ka_check_after_test(void);
 
 /* For the status: the learned interval for this network and family
  * (0 = none), and whether a probe runs. */

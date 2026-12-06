@@ -14,7 +14,9 @@ relay and back, with faults both ways, set at run time over HTTP:
 loss, dup and reorder are probabilities per datagram; delay and jitter in ms.
 nat: as a NAT that forgets a mapping after that many seconds without a
 datagram either way (0 = never): what the relay sends to a forgotten one is
-lost, and the doorbell's next datagram goes out from a new source port.
+lost, and the doorbell's next datagram goes out from a new source port;
+with natport=1 from the same one again, as most home NATs do, so the relay
+sees no new address.
 
 Udp 17446 passes to the same relay, as a second address of it would: a
 doorbell can learn its NAT's timeout there (the NAT probe) while its session
@@ -31,13 +33,14 @@ LISTEN = [("0.0.0.0", 17443), ("0.0.0.0", 17446)]
 CONTROL = ("0.0.0.0", 17480)
 RELAY_HOST, RELAY_PORT = "comrelay", 17443
 
-faults = {"loss": 0.0, "delay": 0.0, "jitter": 0.0, "dup": 0.0, "reorder": 0.0, "nat": 0.0}
+faults = {"loss": 0.0, "delay": 0.0, "jitter": 0.0, "dup": 0.0, "reorder": 0.0, "nat": 0.0, "natport": 0.0}
 cut_until = 0.0
 stats = {"up": 0, "down": 0, "dropped": 0, "duplicated": 0, "reordered": 0, "cut": 0, "rebinds": 0, "clients": 0,
          "nat_forgot": 0, "nat_lost": 0}
 relay_addr = None
 loop = None
 uplinks = {}                      # (our port, doorbell address) -> its transport towards the relay
+ports = {}                        # the same -> the source port of its last, forgotten mapping
 
 
 def log(*a):
@@ -89,6 +92,7 @@ class Uplink(asyncio.DatagramProtocol):
         log("NAT forgot", self.client, "via", self.transport.get_extra_info("sockname") if self.transport else None,
             "after %.1f s" % (time.monotonic() - self.last))
         if self.transport:
+            ports[self.key] = self.transport.get_extra_info("sockname")[1]
             self.transport.close()
         if uplinks.get(self.key) is self:
             del uplinks[self.key]
@@ -129,7 +133,15 @@ class Front(asyncio.DatagramProtocol):
 
 
 async def open_uplink(up, first):
-    await loop.create_datagram_endpoint(lambda: up, remote_addr=relay_addr)
+    port = ports.get(up.key) if faults["natport"] else None
+    for _ in range(5 if port else 0):              # its old port, once the old socket is closed
+        try:
+            await loop.create_datagram_endpoint(lambda: up, local_addr=("0.0.0.0", port), remote_addr=relay_addr)
+            break
+        except OSError:
+            await asyncio.sleep(0.05)
+    else:
+        await loop.create_datagram_endpoint(lambda: up, remote_addr=relay_addr)
     log("new path for", up.client, "on", up.key[0], "via", up.transport.get_extra_info("sockname"))
     deliver(lambda d: up.transport.sendto(d), first)
 

@@ -5,7 +5,7 @@ a headless desk that answers every ring, and faults in between.
     . <esp-idf>/export.sh          (pyserial)
     FW=<version>[:<hash>] PORT=/dev/cu.usbmodemXXXX BELL=<serial> python3 tools/test/chaos/run.py [SCENARIO ...]
     FW=... PORT=... BELL=... caffeinate -i python3 tools/test/chaos/run.py --soak HOURS [--seed N]
-    FW=... PORT=... BELL=... python3 tools/test/chaos/run.py --nat SECONDS [--hold MINUTES]
+    FW=... PORT=... BELL=... python3 tools/test/chaos/run.py --nat SECONDS [--hold MINUTES] [--keep-port]
 
 FW is the firmware under test: its version, and if given the first eight
 hex digits of its hash as the doorbell logs them ("update: firmware 2.7.35
@@ -38,9 +38,15 @@ CONFIG_APP_SERVER_V4_2 and _V6_2, with CONFIG_APP_SERVER_PORT_2=17446)
 within 25 min: no more than SECONDS and at most 7.5 s less. Then
 move its session to a keep-alive of four fifths of that and keep it for
 HOLD minutes (10) with no new mapping at the relay (no "checked a new
-address"), no session end, and its idle packets counted. Then the NAT's
+address"), no session end, and its idle packets counted. Then a test call
+(console `test`): once it passed, the doorbell checks its keep-alive with
+one pong after five fourths of it, which must come. Then the NAT's
 timeout falls to under that keep-alive: after three new mappings the
-doorbell must forget the learned value and move back to 25 s. It needs a
+doorbell must forget the learned value and move back to 25 s. With
+--keep-port the NAT gives a forgotten mapping its old port back, as most
+home NATs do: the relay sees no new address and the doorbell must notice
+nothing for three keep-alives; the check after the next test call must
+lose its pong twice and move the doorbell back to 25 s. It needs a
 relay that answers NAT probes and offers a long idle time: COMPOSE_EXTRA
 names one more compose file, with such a relay.
 
@@ -416,7 +422,7 @@ def run(name):
     return ok, bool(crash)
 
 
-def nat(seconds, hold):
+def nat(seconds, hold, keep_port=False):
     """--nat: the doorbell learns the NAT's timeout, keeps its session alive
     by it, and forgets it when the NAT changes. Returns (ok, crash)."""
     say("=== nat: the proxy forgets a mapping after %s s without traffic" % seconds)
@@ -435,7 +441,7 @@ def nat(seconds, hold):
         return None
 
     proxy("/clear")
-    proxy("/set?nat=%s" % seconds)
+    proxy("/set?nat=%s&natport=%d" % (seconds, 1 if keep_port else 0))
     t = time.time()
     type_line("nat forget")
     i, m, t = wait_for(t, 120, r"NAT probe: learning at (.*)", stop)
@@ -499,7 +505,63 @@ def nat(seconds, hold):
         return failed("CRASH: " + crash[0][:200], True)
     if new or forgot or ends:
         return failed("the session did not stay on its mapping")
+    def test_call_check(t):
+        """A test call from the console; once it passed, the doorbell
+        checks its keep-alive: (pong, t), or (failure, t)."""
+        type_line("test")
+        i, m, t = wait_for(t, 120, r"test call \w+ passed", r"test call \w+ failed")
+        if i != 0:
+            return failed("the test call did not pass" if i is not None else "no test call result"), t
+        i, m, t = wait_for(t, 60, r"NAT check after the test call: a pong after (\d+) s")
+        r = waited(i, m, "check after the test call")
+        if r:
+            return r, t
+        if int(m.group(1)) != keep * 5 // 4:
+            return failed("the check asks %s s, not five fourths of %d s" % (m.group(1), keep)), t
+        i, m, t = wait_for(t, 2 * keep + 90, r"NAT check: a pong after (\d+) s", r"NAT check: no pong after (\d+) s")
+        r = waited(i, m, "result of the check")
+        return (r, t) if r else (i == 0, t)
+
+    # The check after a passed test call, while the NAT keeps what the
+    # keep-alive relies on: a pong.
+    r, t = test_call_check(time.time())
+    if r is not True:
+        return r if r is not False else failed("the check lost its pong while the NAT keeps %s s" % seconds)
+    say("check after a test call: a pong after %d s, the keep-alive of %d s holds" % (keep * 5 // 4, keep))
+
     shorter = max(3, keep // 2)
+    if keep_port:
+        # The NAT now forgets sooner and gives the same port back: the
+        # relay sees no new address, only the check can tell.
+        say("the NAT now forgets after %d s and gives the same port back" % shorter)
+        before = proxy("/stats")
+        proxy("/set?nat=%s" % shorter)
+        t_short = time.time()
+        time.sleep(3 * keep + 10)
+        forgot = proxy("/stats").get("nat_forgot", 0) - before.get("nat_forgot", 0)
+        noticed = [x for x in since(t_short) if "checked a new address" in x or "forgotten" in x]
+        if noticed:
+            return failed("noticed without the check (a new port?): " + noticed[0].strip()[:120])
+        say("%d s: the NAT forgot %d mappings, the doorbell noticed nothing" % (3 * keep + 10, forgot))
+        r, t = test_call_check(time.time())
+        if r is not False:
+            return r if r is not True else failed("the check had a pong with the NAT at %d s" % shorter)
+        say("check after a test call: no pong, twice: forgotten %.0f s after the NAT changed" % (t - t_short))
+        i, m, t = wait_for(t, 60, r"keep-alive (\d+) s instead of (\d+) s: a new session")
+        r = waited(i, m, "move back to 25 s")
+        if r:
+            return r
+        if m.group(1) != "25":
+            return failed("moved to %s s, not 25 s" % m.group(1))
+        proxy("/clear")
+        i, m, t = wait_for(t, 60, r"moved: the new session")
+        r = waited(i, m, "the new session taking over")
+        if r:
+            return r
+        say("result nat: OK; learned %d s for %s s, kept %d min at %d s, checked after a test call; the NAT "
+            "shorter with the same port: forgotten by the next check" % (learned, seconds, hold, keep))
+        return True, False
+
     say("the NAT now forgets after %d s" % shorter)
     proxy("/set?nat=%s" % shorter)
     t_short = t = time.time()
@@ -602,7 +664,8 @@ def main():
         names = None
     elif sys.argv[1:2] == ["--nat"]:
         nat_s = float(sys.argv[2])
-        hold = int(sys.argv[4]) if sys.argv[3:4] == ["--hold"] else 10
+        hold = int(sys.argv[sys.argv.index("--hold") + 1]) if "--hold" in sys.argv else 10
+        keep_port = "--keep-port" in sys.argv
         names = []
     else:
         names = sys.argv[1:] or list(SCENARIOS)
@@ -646,7 +709,7 @@ def main():
                 bad = soak(hours, seed)
                 results["soak"] = (not bad, False)
             if nat_s:
-                results["nat"] = nat(nat_s, hold)
+                results["nat"] = nat(nat_s, hold, keep_port)
                 check_firmware(t0)
             for n in names or []:
                 results[n] = run(n)

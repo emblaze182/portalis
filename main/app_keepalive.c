@@ -66,9 +66,12 @@ static struct {
     bool pong;
     bool close;                                    /* close it from its next tick */
     bool done;                                     /* the search ended: stop */
+    bool check;                                    /* a check of the learned interval, not a search */
+    uint32_t check_keep_ms;                        /* the keep-alive it checks */
 } s_p;
 
 static volatile bool s_forget;                     /* app_ka_forget() asked */
+static volatile bool s_check_due;                  /* a test call passed: check once */
 static int64_t s_not_before_us;                    /* no probe before this */
 static int64_t s_move_after_us;                    /* no move for an interval before this */
 static const qc_conn_t *s_tracked;                 /* the session the counters below belong to */
@@ -216,6 +219,26 @@ static bool probe_open(int64_t now)
     return true;
 }
 
+/* The check after a test call counted its result (a pong lost once is
+ * tried again first). Lost twice: the network keeps a silent mapping less
+ * than the keep-alive relies on: back to 25 s at once, learning again. */
+static void check_end(bool pong, uint32_t tried, int64_t now)
+{
+    if (pong) {
+        ESP_LOGI(TAG, "NAT check: a pong after %lu s: the keep-alive of %lu s holds", (unsigned long)(tried / 1000),
+                 (unsigned long)(s_p.check_keep_ms / 1000));
+        return;
+    }
+    learned_read();
+    ESP_LOGW(TAG, "NAT check: no pong after %lu s, twice: the learned %lu s no longer hold; back to %d s, learning again",
+             (unsigned long)(tried / 1000), (unsigned long)(s_learned.nat_ms[s_p.v6] / 1000), KA_DEFAULT_MS / 1000);
+    s_learned.nat_ms[s_p.v6] = 0;
+    learned_write();
+    s_move_after_us = 0;
+    s_not_before_us = 0;
+    (void)now;
+}
+
 /* The search ended or cannot go on. */
 static void probe_end(const char *why, int64_t now)
 {
@@ -270,6 +293,11 @@ static bool probe_tick(qc_conn_t *c, void *ctx)
         bool pong = s_p.pong;
         qc_ka_search_result(&s_p.search, pong);
         ESP_LOGI(TAG, "NAT probe: %s after %lu s", pong ? "pong" : "no pong", (unsigned long)(tried / 1000));
+        if (s_p.check && !s_p.search.again) {      /* a check counts its first result */
+            check_end(pong, tried, now);
+            probe_end(NULL, now);
+            return false;
+        }
         if (qc_ka_search_done(&s_p.search)) {
             uint32_t nat = s_p.search.good_ms ? s_p.search.good_ms : NAT_SHORT;
             learned_read();
@@ -326,6 +354,11 @@ void app_ka_stop(const char *why)
 void app_ka_forget(void)
 {
     s_forget = true;
+}
+
+void app_ka_check_after_test(void)
+{
+    s_check_due = true;
 }
 
 void app_ka_status(bool v6, uint32_t *learned_ms, bool *probing)
@@ -407,10 +440,31 @@ bool app_ka_tick(qc_conn_t *c, bool local, bool v6, uint32_t keep_ms, bool call_
         snprintf(s_p.host, sizeof(s_p.host), "%s", other->host);
         s_p.port = other->port;
         s_p.v6 = v6;
+        s_p.check = false;
         qc_ka_search_start(&s_p.search, SEARCH_FIRST_MS, s_learned.nat_ms[v6], SEARCH_TOP_MS, SEARCH_STEP_MS);
         ESP_LOGI(TAG, "NAT probe: learning at %s %s port %u, from %lu s, up to %d s", s_p.host, s_p.addr, s_p.port,
                  (unsigned long)(s_p.search.delay_ms / 1000), SEARCH_TOP_MS / 1000);
         if (!probe_open(now)) probe_end("no resources", now);
+    }
+    /* After a passed test call: does the network still keep a silent
+     * mapping as long as this keep-alive relies on? One pong after five
+     * fourths of it (the learned value it came from, at most 120 s). */
+    if (s_check_due && !s_p.drv && !s_p.done && call_idle) {
+        s_check_due = false;
+        if (!to_learn(v6) && s_learned.nat_ms[v6] != NAT_SHORT && other) {
+            memset(&s_p.search, 0, sizeof(s_p.search));
+            snprintf(s_p.addr, sizeof(s_p.addr), "%s", other->addr);
+            snprintf(s_p.host, sizeof(s_p.host), "%s", other->host);
+            s_p.port = other->port;
+            s_p.v6 = v6;
+            s_p.check = true;
+            s_p.check_keep_ms = want;
+            uint32_t d = want / 4 * 5;
+            qc_ka_search_start(&s_p.search, d, 0, d, SEARCH_STEP_MS);
+            ESP_LOGI(TAG, "NAT check after the test call: a pong after %lu s at %s port %u (keep-alive %lu s)",
+                     (unsigned long)(d / 1000), s_p.addr, s_p.port, (unsigned long)(want / 1000));
+            if (!probe_open(now)) probe_end("no resources", now);
+        }
     }
     if (s_p.done && !s_p.drv) s_p.done = false;    /* ended: a new one may start later */
     return false;

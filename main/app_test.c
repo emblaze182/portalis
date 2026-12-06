@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "app_keepalive.h"
 #include "app_leds.h"
 #include "app_moqt.h"
 #include "app_settings.h"
@@ -128,6 +129,7 @@ static void finish(bool ok, float quality, const char *why, int64_t now_us)
         s_last_ok_us = now_us;
         s_next_us = now_us + interval_us();
         set_failing(false, NULL);
+        app_ka_check_after_test();                 /* the learned keep-alive, once */
         return;
     }
     s_fails++;
