@@ -49,9 +49,13 @@ LC_ALL=C grep -a -q -F "$addr" "$image" || {
 }
 sum=$(shasum -a 256 "$image" | cut -d' ' -f1)
 
+# What says it arrived: one doorbell's own hello (another doorbell, sent
+# the same version before, may say hello meanwhile); for a rollout the first.
 case $who in
-    canary|all) line="$there $version $who"; file=rollout.txt; key=$there ;;
-    *) line="$who $version"; file=push.txt; key=$who ;;
+    canary|all) line="$there $version $who"; file=rollout.txt; key=$there
+                arrived="hello, runs $version "; whom="a doorbell" ;;
+    *) line="$who $version"; file=push.txt; key=$who
+       arrived="$who: hello, runs $version "; whom=$who ;;
 esac
 echo "server:  $HOST, folder ~/$REMOTE_DIR"
 echo "image:   $setup $version, $size bytes, sha256 $(echo "$sum" | cut -c1-16)..., to fw/$there/$version.bin"
@@ -79,7 +83,7 @@ for i in $(seq 1 36); do
     new=$(printf '%s\n' "$log" | grep -vxF "$seen" || true)
     [ -n "$new" ] && printf '%s\n' "$new" | sed 's/^/  /'
     seen=$log
-    printf '%s\n' "$log" | grep -q "hello, runs $version " && { echo "a doorbell runs $version"; exit 0; }
+    printf '%s\n' "$log" | grep -qF "$arrived" && { echo "$whom runs $version"; exit 0; }
     sleep 5
 done
-echo "no doorbell reported $version yet: see  docker compose logs fwservice  on the server"
+echo "$whom did not report $version yet: see  docker compose logs fwservice  on the server"
