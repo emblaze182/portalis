@@ -11,9 +11,11 @@
 //!   self-signed and valid for 13 days; the browser trusts it by its hash.
 //! - State that survives a restart (Docker restarts its containers when
 //!   the computer wakes up) lives in `STATE_DIR`: the WebTransport
-//!   certificate, made again only when less than 2 days of its 13 are
-//!   left, and the login tokens. `GET /info` gives the current port and
-//!   certificate hash, so an open page can reconnect by itself.
+//!   certificate, made again when less than 2 days of its 13 are left, at
+//!   a start or while running (checked every hour, `CERT_CHECK_S`; the
+//!   sessions running keep theirs, new ones get the new certificate), and
+//!   the login tokens. `GET /info` gives the current port and certificate
+//!   hash, so an open page can reconnect by itself.
 //! - WebTransport on `WT_PORT`: a session whose path carries a valid token
 //!   is forwarded, unchanged, to the daphnis relay over its own QUIC
 //!   connection: every stream the browser opens becomes a stream to the
@@ -77,7 +79,8 @@ struct State {
     web_dir: PathBuf,
     doorbell: String,
     wt_port: u16,
-    cert_hash: [u8; 32],
+    /// The hash of the WebTransport certificate in use (renewed while running).
+    cert_hash: Mutex<[u8; 32]>,
     quic: quinn::Endpoint,
     /// Client configuration per user, with that user's certificate.
     clients: Mutex<HashMap<String, quinn::ClientConfig>>,
@@ -101,18 +104,26 @@ fn unix_now() -> u64 {
 const CERT_DAYS: u64 = 13;      // browsers accept at most 14 for a hash-trusted certificate
 const CERT_RENEW_DAYS: u64 = 2;
 
-/// The WebTransport identity from `dir`, or a new one stored there.
-fn load_or_make_identity(dir: &Path) -> Identity {
+/// The WebTransport identity from `dir`, or a new one stored there, and
+/// when it ends (unix seconds).
+fn load_or_make_identity(dir: &Path) -> (Identity, u64) {
     let (cert_p, key_p, until_p) = (dir.join("wt.cert.der"), dir.join("wt.key.der"), dir.join("wt.until"));
     let until: u64 = fs::read_to_string(&until_p).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
     if until > unix_now() + CERT_RENEW_DAYS * 86400 {
         if let (Ok(c), Ok(k)) = (fs::read(&cert_p), fs::read(&key_p)) {
             if let Ok(cert) = Certificate::from_der(c) {
                 println!("WebTransport certificate loaded, valid {} more days", (until - unix_now()) / 86400);
-                return Identity::new(CertificateChain::single(cert), PrivateKey::from_der_pkcs8(k));
+                return (Identity::new(CertificateChain::single(cert), PrivateKey::from_der_pkcs8(k)), until);
             }
         }
     }
+    make_identity(dir)
+}
+
+/// A new WebTransport identity, stored in `dir`, and when it ends.
+fn make_identity(dir: &Path) -> (Identity, u64) {
+    let (cert_p, key_p, until_p) = (dir.join("wt.cert.der"), dir.join("wt.key.der"), dir.join("wt.until"));
+    let until = unix_now() + CERT_DAYS * 86400;
     let identity = Identity::self_signed_builder()
         .subject_alt_names(["localhost", "127.0.0.1", "::1"])
         .from_now_utc()
@@ -122,12 +133,54 @@ fn load_or_make_identity(dir: &Path) -> Identity {
     let _ = fs::create_dir_all(dir);
     let saved = fs::write(&cert_p, identity.certificate_chain().as_slice()[0].der())
         .and_then(|_| fs::write(&key_p, identity.private_key().secret_der()))
-        .and_then(|_| fs::write(&until_p, (unix_now() + CERT_DAYS * 86400).to_string()));
+        .and_then(|_| fs::write(&until_p, until.to_string()));
     match saved {
         Ok(()) => println!("WebTransport certificate made and stored in {}", dir.display()),
         Err(e) => println!("WebTransport certificate made, not stored: {e}"),
     }
-    identity
+    (identity, until)
+}
+
+fn identity_hash(identity: &Identity) -> [u8; 32] {
+    *identity.certificate_chain().as_slice()[0].hash().as_ref()
+}
+
+fn wt_server_config(port: u16, identity: Identity) -> ServerConfig {
+    ServerConfig::builder()
+        .with_bind_default(port)
+        .with_identity(identity)
+        .keep_alive_interval(Some(Duration::from_secs(3)))
+        // A browser that vanishes without closing is noticed after 10 s, and
+        // its session at the daphnis relay ended with it.
+        .max_idle_timeout(Some(Duration::from_secs(10)))
+        .unwrap()
+        .build()
+}
+
+/// Renews the WebTransport certificate while running, `CERT_RENEW_DAYS`
+/// before it ends: browsers refuse a hash-trusted certificate past its end,
+/// and a web relay that ran 11 days without a restart had no desk left
+/// (2026-12-06). The sessions running keep the old one; new ones get the
+/// new one, and a page takes its hash from `/info` before it reconnects.
+async fn renew_certificate(state: Arc<State>, endpoint: Arc<Endpoint<wtransport::endpoint::endpoint_side::Server>>,
+                           mut until: u64) {
+    let check = Duration::from_secs(env_or("CERT_CHECK_S", "3600").parse().unwrap_or(3600));
+    loop {
+        tokio::time::sleep(check).await;
+        if unix_now() + CERT_RENEW_DAYS * 86400 < until {
+            continue;
+        }
+        let (identity, new_until) = make_identity(&state.state_dir);
+        let hash = identity_hash(&identity);
+        match endpoint.reload_config(wt_server_config(state.wt_port, identity), false) {
+            Ok(()) => {
+                *state.cert_hash.lock().unwrap() = hash;
+                until = new_until;
+                println!("WebTransport certificate renewed while running, valid {CERT_DAYS} days");
+            }
+            Err(e) => println!("WebTransport certificate not renewed: {e}; again in {} s", check.as_secs()),
+        }
+    }
 }
 
 impl State {
@@ -304,7 +357,8 @@ async fn http_request<S: AsyncRead + AsyncWrite + Unpin>(state: Arc<State>, mut 
                 return;
             }
             let token = state.new_token(&user);
-            let hash: Vec<String> = state.cert_hash.iter().map(|b| b.to_string()).collect();
+            let cert_hash = *state.cert_hash.lock().unwrap();
+            let hash: Vec<String> = cert_hash.iter().map(|b| b.to_string()).collect();
             let json = format!(
                 "{{\"token\":\"{token}\",\"port\":{},\"certHash\":[{}],\"name\":\"{}\",\"doorbell\":\"{}\"}}",
                 state.wt_port,
@@ -334,7 +388,8 @@ async fn http_request<S: AsyncRead + AsyncWrite + Unpin>(state: Arc<State>, mut 
             // With `?token=`: whether that login still holds, so a desk that
             // cannot connect knows whether to log in again or only wait for
             // the web relay.
-            let hash: Vec<String> = state.cert_hash.iter().map(|b| b.to_string()).collect();
+            let cert_hash = *state.cert_hash.lock().unwrap();
+            let hash: Vec<String> = cert_hash.iter().map(|b| b.to_string()).collect();
             let token = query.split('&').find_map(|kv| kv.strip_prefix("token=")).unwrap_or("");
             let login = if token.is_empty() { String::new() }
                 else { format!(",\"login\":{}", state.user_of(token).is_some()) };
@@ -637,7 +692,7 @@ async fn main() {
     roots.add(CertificateDer::from(issuer.der.clone())).unwrap();
 
     let state_dir = PathBuf::from(env_or("STATE_DIR", "/state"));
-    let identity = load_or_make_identity(&state_dir);
+    let (identity, cert_until) = load_or_make_identity(&state_dir);
     let tokens: HashMap<String, (String, u64)> = fs::read_to_string(state_dir.join("tokens"))
         .unwrap_or_default()
         .lines()
@@ -648,17 +703,8 @@ async fn main() {
         .filter(|(_, (_, until))| *until > unix_now())
         .collect();
     println!("{} login tokens kept from before", tokens.len());
-    let cert_hash = *identity.certificate_chain().as_slice()[0].hash().as_ref();
-    let wt_config = ServerConfig::builder()
-        .with_bind_default(wt_port)
-        .with_identity(identity)
-        .keep_alive_interval(Some(Duration::from_secs(3)))
-        // A browser that vanishes without closing is noticed after 10 s, and
-        // its session at the daphnis relay ended with it.
-        .max_idle_timeout(Some(Duration::from_secs(10)))
-        .unwrap()
-        .build();
-    let wt_endpoint = Endpoint::server(wt_config).expect("WebTransport port");
+    let cert_hash = identity_hash(&identity);
+    let wt_endpoint = Arc::new(Endpoint::server(wt_server_config(wt_port, identity)).expect("WebTransport port"));
 
     let state = Arc::new(State {
         issuer,
@@ -668,7 +714,7 @@ async fn main() {
         web_dir: PathBuf::from(env_or("WEB_DIR", "/web")),
         doorbell: env_or("DOORBELL", "xx/test/doorbell"),
         wt_port,
-        cert_hash,
+        cert_hash: Mutex::new(cert_hash),
         quic: quinn::Endpoint::client("[::]:0".parse().unwrap()).unwrap(),
         clients: Mutex::new(HashMap::new()),
         tokens: Mutex::new(tokens),
@@ -678,6 +724,7 @@ async fn main() {
     tokio::spawn(http_service(state.clone(), http_port));
     let https_port: u16 = env_or("HTTPS_PORT", "8443").parse().unwrap();
     tokio::spawn(https_service(state.clone(), https_port, https_config(&state.state_dir)));
+    tokio::spawn(renew_certificate(state.clone(), wt_endpoint.clone(), cert_until));
     println!("WebTransport on udp port {wt_port}, forwarding to {}", state.relay);
     loop {
         let incoming = wt_endpoint.accept().await;

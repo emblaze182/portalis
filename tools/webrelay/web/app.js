@@ -653,7 +653,7 @@ $('loginForm').addEventListener('submit', async (ev) => {
   }
   login = answerBody;
   monitor = $('monitorMode').checked;
-  report(`voice: desk page 2026-11-29b logged in as ${login.name}`);
+  report(`voice: desk page 2026-12-06 logged in as ${login.name}`);
   $('login').classList.add('hidden');
   $('desk').classList.remove('hidden');
   $('doorbell').value = login.doorbell;
@@ -833,7 +833,10 @@ async function connectLoop() {
     // Only a web relay that says so ends the login; one that is slow or away
     // (a restart, a deploy, the network) is tried again and again (before,
     // after 3 failures, about 9 s, the desk logged out and took no rings).
-    if (failures && (await refreshInfo()) === false) {
+    // The certificate's hash is read again before every new try: the web
+    // relay renews its certificate while running.
+    const held = await refreshInfo();
+    if (failures && held === false) {
       log('the web relay does not take this login any more: log in again', 'err');
       $('desk').classList.add('hidden');
       $('login').classList.remove('hidden');
