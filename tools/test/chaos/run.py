@@ -3,8 +3,16 @@
 a headless desk that answers every ring, and faults in between.
 
     . <esp-idf>/export.sh          (pyserial)
-    PORT=/dev/cu.usbmodemXXXX BELL=<serial> python3 tools/test/chaos/run.py [SCENARIO ...]
-    PORT=... BELL=... caffeinate -i python3 tools/test/chaos/run.py --soak HOURS [--seed N]
+    FW=<version>[:<hash>] PORT=/dev/cu.usbmodemXXXX BELL=<serial> python3 tools/test/chaos/run.py [SCENARIO ...]
+    FW=... PORT=... BELL=... caffeinate -i python3 tools/test/chaos/run.py --soak HOURS [--seed N]
+    FW=... PORT=... BELL=... python3 tools/test/chaos/run.py --nat SECONDS [--hold MINUTES]
+
+FW is the firmware under test: its version, and if given the first eight
+hex digits of its hash as the doorbell logs them ("update: firmware 2.7.35
+(735c1cb4) in ota_0"). The run starts only if the doorbell says it runs
+that firmware, and stops as soon as it installs or starts any other: an
+update service with a push or rollout for it would otherwise test another
+firmware than the one named, without a sign.
 
 The doorbell's udp 17443 goes through the chaos proxy (proxy.py) for the
 run; afterwards the stack is as before. Each scenario rings the doorbell
@@ -21,6 +29,20 @@ than the restarts), each followed by 30 to 120 s of quiet; after every round
 the doorbell's memory (console `perf`) goes to build-chaos/soak.csv, and a
 summary is written every hour and at the end. A crash does not stop a soak:
 it is counted and the soak goes on. `caffeinate -i` keeps the Mac awake.
+
+--nat: the proxy forgets a mapping after SECONDS without traffic, as a NAT
+does, and the doorbell forgets what it learned (console `nat forget`). It
+must learn the timeout again at the relay's second address (the proxy's
+udp 17446: a build for this test names the bench's own addresses as
+CONFIG_APP_SERVER_V4_2 and _V6_2, with CONFIG_APP_SERVER_PORT_2=17446)
+within 25 min: no more than SECONDS and at most 7.5 s less. Then
+move its session to a keep-alive of four fifths of that and keep it for
+HOLD minutes (10) with no new mapping at the relay (no "checked a new
+address"), no session end, and its idle packets counted. Then the NAT's
+timeout falls to under that keep-alive: after three new mappings the
+doorbell must forget the learned value and move back to 25 s. It needs a
+relay that answers NAT probes and offers a long idle time: COMPOSE_EXTRA
+names one more compose file, with such a relay.
 
 Rings the doorbell many times and restarts relay and services: only when
 nobody uses the doorbell or the local desk. Log: build-chaos/.
@@ -41,9 +63,12 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")
 DOCKER = os.path.join(ROOT, "tools", "docker")
 OUT = os.path.join(ROOT, "build-chaos")
 COMPOSE = ["docker", "compose", "-f", "compose.yaml", "-f", "../test/chaos/compose.chaos.yaml"]
+if os.environ.get("COMPOSE_EXTRA"):
+    COMPOSE += ["-f", os.path.abspath(os.environ["COMPOSE_EXTRA"])]
 PORT = os.environ.get("PORT")
 BELL = os.environ.get("BELL")
-if not PORT or not BELL:
+FW, _, FW_HASH = (os.environ.get("FW") or "").partition(":")
+if not PORT or not BELL or not FW:
     sys.exit(__doc__)
 
 # Scenarios whose faults may break a call: cuts longer than the desk's 11 s
@@ -130,6 +155,91 @@ CRASH = re.compile(r"ESP-ROM:|rst:0x|Guru Meditation|abort\(\) was called|Backtr
 STUCK = re.compile(r"task_wdt: Task watchdog got triggered")
 
 
+# The firmware the doorbell runs, or is about to: its start, each
+# registration, and an update written for the next start.
+FW_LINE = re.compile(r"App version:\s+(\S+)|update: firmware (\S+) \((\w+)\) in|update: new firmware (\S+) in"
+                     r"|update: (\S+) written to ota")
+
+
+class WrongFirmware(Exception):
+    pass
+
+
+def check_firmware(t):
+    """Stops the run if, since `t`, the doorbell ran or installed any firmware but FW."""
+    for x in since(t):
+        m = FW_LINE.search(x)
+        if not m:
+            continue
+        version = next(g for g in (m.group(1), m.group(2), m.group(4), m.group(5)) if g)
+        if version != FW or (FW_HASH and m.group(3) and m.group(3) != FW_HASH):
+            raise WrongFirmware("the doorbell is not on %s%s: %s" % (FW, ":" + FW_HASH if FW_HASH else "", x.strip()[:160]))
+
+
+def status_json():
+    """The doorbell's console `status`, or None."""
+    t = time.time()
+    type_line("status")
+    while time.time() - t < 5:
+        for x in since(t):
+            m = re.search(r'^status (\{.*\})\s*$', x)
+            if m:
+                try:
+                    return json.loads(m.group(1))
+                except ValueError:
+                    return None
+        time.sleep(0.2)
+    return None
+
+
+def running_firmware():
+    """The version the doorbell's console `status` gives, or None."""
+    st = status_json()
+    return st.get("firmware") if st else None
+
+
+def running_hash(t, seconds=90):
+    """The hash the doorbell names since `t`: on its console (once a start)
+    or in its hello to the update service (each new session), or None."""
+    since_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t - 5))
+    hello = re.compile(r"doorbell-%s: hello, runs (\S+) \((\w+)\)" % re.escape(BELL))
+    end = time.time() + seconds
+    while time.time() < end:
+        seen = None
+        for x in since(t):
+            m = FW_LINE.search(x)
+            if m and m.group(3):
+                seen = m.group(3)
+        for m in hello.finditer(compose("logs", "--no-color", "--since", since_iso, "fwservice").stdout):
+            seen = m.group(2)
+        if seen:
+            return seen
+        time.sleep(3)
+    return None
+
+
+def wait_for(t, seconds, *patterns):
+    """The first console line after `t` that matches one of `patterns`:
+    (its index, the match, the line's time); (None, None, t) after
+    `seconds`, (-1, the line, its time) on a crash."""
+    deadline = time.time() + seconds
+    seen = 0
+    while True:
+        with lock:
+            new = [(tt, x) for (tt, x) in lines if tt > t]
+        for tt, x in new[seen:]:
+            if CRASH.search(x):
+                return -1, x, tt
+            for i, p in enumerate(patterns):
+                m = re.search(p, x)
+                if m:
+                    return i, m, tt
+        seen = len(new)
+        if time.time() > deadline:
+            return None, None, t
+        time.sleep(0.5)
+
+
 def doorbell_state(t):
     """From the console since `t`: (online, call state, crash lines)."""
     online, call, crash = None, None, []
@@ -177,6 +287,14 @@ def proxy(path):
 def compose(*args, chaos=True):
     cmd = (COMPOSE if chaos else ["docker", "compose"]) + list(args)
     return subprocess.run(cmd, cwd=DOCKER, capture_output=True, text=True)
+
+
+def stack_back():
+    """The bench stack as before the run: without the chaos proxy."""
+    r = compose("up", "-d", "--remove-orphans", chaos=False)
+    compose("restart", "issuer", "fwservice", "testcall", "webrelay", chaos=False)
+    subprocess.run(["docker", "rm", "-f", "desk-test"], capture_output=True)   # one started meanwhile
+    say("stack back as before" if r.returncode == 0 else "RESTORE FAILED: " + r.stderr[-300:])
 
 
 # --- the desk -------------------------------------------------------------------
@@ -270,6 +388,7 @@ def run(name):
         if online is not False and call in (None, "idle") and desk_state() in ("idle", None):
             break
         time.sleep(1)
+    check_firmware(start)
     sess_ends = sum("session ended after" in x for x in since(start))
     breaks = sum("the call is broken" in x or "desk lost" in x for x in since(start))
     answers = sum(1 for (t, w, _) in desk_events if t >= start and w == "answer")
@@ -295,6 +414,114 @@ def run(name):
         say("  the task watchdog fired %d times: a task kept the others from running" % stuck)
     run.last = {"answers": answers, "breaks": breaks, "desk_breaks": desk_breaks, "session_ends": sess_ends}
     return ok, bool(crash)
+
+
+def nat(seconds, hold):
+    """--nat: the doorbell learns the NAT's timeout, keeps its session alive
+    by it, and forgets it when the NAT changes. Returns (ok, crash)."""
+    say("=== nat: the proxy forgets a mapping after %s s without traffic" % seconds)
+    stop = r"NAT probe at \S+ stopped: (.*)"
+    start = time.time()
+
+    def failed(why, crash=False):
+        say("result nat: FAILED;", why)
+        return False, crash
+
+    def waited(i, m, want):
+        if i == -1:
+            return failed("CRASH: " + m[:200], True)
+        if i is None:
+            return failed("no " + want)
+        return None
+
+    proxy("/clear")
+    proxy("/set?nat=%s" % seconds)
+    t = time.time()
+    type_line("nat forget")
+    i, m, t = wait_for(t, 120, r"NAT probe: learning at (.*)", stop)
+    r = waited(i, m, "NAT probe started")
+    if r:
+        return r
+    if i == 1:
+        return failed("the probe stopped: " + m.group(1))
+    say("learning at", m.group(1))
+    mem = perf()
+    say("memory while the probe runs (internal free, lowest, PSRAM free, lowest, kB):", mem and mem[:4])
+    while True:
+        i, m, t = wait_for(t, 300, r"NAT probe: (pong|no pong) after (\d+) s",
+                           r"NAT probe: the mapping lasts (under |at least )?(\d+) s .*keep-alive (\d+) s", stop)
+        r = waited(i, m, "probe result within 5 min")
+        if r:
+            return r
+        if i == 2:
+            return failed("the probe stopped: " + m.group(1))
+        if i == 0:
+            say("  %s after %s s" % (m.group(1), m.group(2)))
+            continue
+        break
+    learned, keep = int(m.group(2)), int(m.group(3))
+    say("learned %s%d s in %.0f s: keep-alive %d s" % (m.group(1) or "", learned, t - start, keep))
+    if m.group(1) or not seconds - 7.5 <= learned <= seconds:
+        return failed("learned %s%d s for a NAT of %s s" % (m.group(1) or "", learned, seconds))
+    want = max(5, min(96, learned * 4 // 5))
+    if keep != want:
+        return failed("keep-alive %d s, not four fifths of %d s" % (keep, learned))
+    i, m, t = wait_for(t, 120, r"keep-alive (\d+) s instead of (\d+) s: a new session")
+    r = waited(i, m, "move to the new keep-alive")
+    if r:
+        return r
+    i, m, t = wait_for(t, 60, r"moved: the new session")
+    r = waited(i, m, "the new session taking over")
+    if r:
+        return r
+    # The status is refreshed on the new session's next tick.
+    for _ in range(10):
+        st = status_json() or {}
+        if st.get("keep_alive_s") == keep:
+            break
+        time.sleep(1)
+    if st.get("keep_alive_s") != keep:
+        return failed("the status says keep-alive %s s, not %d s" % (st.get("keep_alive_s"), keep))
+    say("session moved: keep-alive %d s; holding %d min" % (keep, hold))
+    t_hold = time.time()
+    before = proxy("/stats")
+    time.sleep(hold * 60)
+    after = proxy("/stats")
+    new = [x for x in since(t_hold) if "checked a new address" in x]
+    ends = [x for x in since(t_hold) if "session ended after" in x]
+    crash = [x for x in since(t_hold) if CRASH.search(x)]
+    forgot = after.get("nat_forgot", 0) - before.get("nat_forgot", 0)
+    up = after.get("up", 0) - before.get("up", 0)
+    down = after.get("down", 0) - before.get("down", 0)
+    say("hold: %d new mappings at the relay, %d forgotten by the NAT, %d session ends; "
+        "%.1f datagrams up and %.1f down a minute" % (len(new), forgot, len(ends), up / hold, down / hold))
+    if crash:
+        return failed("CRASH: " + crash[0][:200], True)
+    if new or forgot or ends:
+        return failed("the session did not stay on its mapping")
+    shorter = max(3, keep // 2)
+    say("the NAT now forgets after %d s" % shorter)
+    proxy("/set?nat=%s" % shorter)
+    t_short = t = time.time()
+    i, m, t = wait_for(t, 4 * keep + 60, r"the learned (\d+) s forgotten")
+    r = waited(i, m, "forgetting after three new mappings")
+    if r:
+        return r
+    say("forgotten %.0f s after the NAT changed" % (t - t_short))
+    i, m, t = wait_for(t, 660, r"keep-alive (\d+) s instead of (\d+) s: a new session")
+    r = waited(i, m, "move back to 25 s")
+    if r:
+        return r
+    if m.group(1) != "25":
+        return failed("moved to %s s, not 25 s" % m.group(1))
+    proxy("/clear")
+    i, m, t = wait_for(t, 60, r"registered, ")
+    r = waited(i, m, "registration after the move back")
+    if r:
+        return r
+    say("result nat: OK; learned %d s for %s s, kept %d min at %d s, forgotten when the NAT changed"
+        % (learned, seconds, hold, keep))
+    return True, False
 
 
 # The soak's draw: the network faults three times as often as the restarts.
@@ -368,16 +595,21 @@ def soak(hours, seed):
 
 
 def main():
+    nat_s = None
     if sys.argv[1:2] == ["--soak"]:
         hours = float(sys.argv[2])
         seed = int(sys.argv[4]) if sys.argv[3:4] == ["--seed"] else int(time.time()) % 100000
         names = None
+    elif sys.argv[1:2] == ["--nat"]:
+        nat_s = float(sys.argv[2])
+        hold = int(sys.argv[4]) if sys.argv[3:4] == ["--hold"] else 10
+        names = []
     else:
         names = sys.argv[1:] or list(SCENARIOS)
     for n in names or []:
         if n not in SCENARIOS:
             sys.exit("no scenario %s; there are: %s" % (n, " ".join(SCENARIOS)))
-    say("chaos run:", " ".join(names) if names else "soak",
+    say("chaos run:", " ".join(names) if names else "nat" if nat_s else "soak",
         time.strftime("(started %Y-%m-%dT%H:%M:%SZ)", time.gmtime(t0)))
     t = time.time()                                      # the doorbell may register while the stack starts
     r = compose("up", "-d")
@@ -390,6 +622,17 @@ def main():
         time.sleep(1)
     if not doorbell_state(t)[0]:
         say("the doorbell did not register through the proxy")
+    running = running_firmware()
+    if running != FW:
+        stack_back()
+        sys.exit("the doorbell runs %s, not %s: nothing tested (an update service's push or rollout?)" % (running, FW))
+    if FW_HASH:
+        h = running_hash(t0)
+        if h != FW_HASH:
+            stack_back()
+            sys.exit("the doorbell runs %s (%s), not (%s): nothing tested" % (FW, h or "its hash not seen", FW_HASH))
+    check_firmware(t0)
+    say("firmware %s%s on the doorbell" % (FW, " (%s)" % FW_HASH if FW_HASH else ""))
     threading.Thread(target=desk, daemon=True).start()
     if os.environ.get("CALLPERF"):
         threading.Thread(target=call_perf, daemon=True).start()
@@ -398,16 +641,22 @@ def main():
     say("memory before (internal free, lowest, PSRAM free, lowest, kB):", before)
     results = {}
     try:
-        if names is None:
-            bad = soak(hours, seed)
-            results = {"soak": (not bad, False)}
-            names = []
-        for n in names:
-            results[n] = run(n)
-            if results[n][1]:
-                say("a crash: the run stops")
-                break
-            time.sleep(5)
+        try:
+            if names is None:
+                bad = soak(hours, seed)
+                results["soak"] = (not bad, False)
+            if nat_s:
+                results["nat"] = nat(nat_s, hold)
+                check_firmware(t0)
+            for n in names or []:
+                results[n] = run(n)
+                if results[n][1]:
+                    say("a crash: the run stops")
+                    break
+                time.sleep(5)
+        except WrongFirmware as e:
+            say("WRONG FIRMWARE, the run stops:", e)
+            results["firmware " + FW] = (False, False)
     finally:
         after = perf()
         say("memory after:", after)
@@ -418,10 +667,7 @@ def main():
         lr = compose("logs", "-t", "--no-color", "comrelay")
         with open(os.path.join(OUT, "relay.log"), "w") as f:
             f.write(lr.stdout)
-        r = compose("up", "-d", "--remove-orphans", chaos=False)
-        compose("restart", "issuer", "fwservice", "testcall", "webrelay", chaos=False)
-        subprocess.run(["docker", "rm", "-f", "desk-test"], capture_output=True)   # one started meanwhile
-        say("stack back as before" if r.returncode == 0 else "RESTORE FAILED: " + r.stderr[-300:])
+        stack_back()
     failed = [n for n, (ok, _) in results.items() if not ok]
     say("summary: %d of %d scenarios OK%s" % (len(results) - len(failed), len(results),
                                                "; failed: " + " ".join(failed) if failed else ""))

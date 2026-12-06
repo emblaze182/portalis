@@ -12,5 +12,6 @@ services:
       - ../test/chaos:/chaos:ro
     ports:
       - "17443:17443/udp"
+      - "17446:17446/udp"         # the relay's second address, for the NAT probe
       - "127.0.0.1:17480:17480/tcp"
     depends_on: [comrelay]
